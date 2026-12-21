@@ -1,0 +1,548 @@
+#!/usr/bin/env python3
+"""Check the suite's Python standards that ruff doesn't cover.
+
+Usage: check-python-standards.py [DIR]
+
+Codes:
+  PS100  file could not be parsed
+  PS101  more than one class in a module — one class per file
+  PS102  code in __init__.py — it must stay empty (docstring only)
+  PS103  test placement/naming — tests live in tests/ as test_*.py
+  PS104  magic value in comparison — name it as an UPPER_SNAKE_CASE constant
+  PS105  bare HTTP status code — use http.HTTPStatus
+  PS106  unlabeled literal in a function body — assign it to a named
+         variable or constant first
+  PS107  same literal used more than once in a file — define it once as
+         a constant
+  PS108  caught exception not surfaced — log the error for the user or
+         re-raise; no silent except/pass
+  PS109  print() call — route output through the unified logger
+  PS110  stack trace shown regardless of level — logger.exception() or
+         exc_info=True on a non-debug call; use log_error() (or
+         exc_info=logger.isEnabledFor(logging.DEBUG)) so the user sees
+         "message: {exc}" normally and the trace only at DEBUG
+  PS111  function spans more than 60 lines — split into smaller functions
+  PS112  unsafe subprocess call — shell=True or missing explicit timeout=
+  PS113  unsafe deserialization or temp API (pickle.load/loads, tempfile.mktemp,
+         yaml.load without SafeLoader)
+
+A literal counts as "labeled" when it appears in an assignment to a name,
+a function-signature default, an f-string's static text, a dict key, an
+annotation, or a docstring. Sentinels (None, True/False, -1/0/1, 0.0/1.0,
+empty or single-character strings, empty bytes) never need a label.
+Human-facing message text is exempt from PS106/PS107: arguments to raise,
+to logger methods (debug/info/warning/error/critical/exception/log), to
+print, to log_error (the standard helper), to argparse add_argument, and
+help=/description=/epilog= keywords.
+
+PS104–PS113 are skipped under tests/ (tests legitimately compare against
+literal expected values and print debug output), and research/ is skipped
+entirely (exploratory code is gate-exempt by standard). Exit 0 when clean,
+1 when violations are found.
+Stdlib only; runs on any Python 3.8+.
+"""
+
+import ast
+import sys
+from pathlib import Path
+
+SKIP_DIRS = {
+    ".git", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache",
+    ".pytest_cache", "node_modules", "build", "dist", ".eggs", ".tox",
+    "research",  # exploratory code is exempt from the gate by standard
+}
+ALLOWED_INTS = {-1, 0, 1}
+ALLOWED_FLOATS = {0.0, 1.0}
+HTTP_STATUS_RANGE = range(100, 600)
+STATUS_KEYWORDS = {"status", "status_code", "code", "response_code", "error_code"}
+TEST_DIR_NAME = "tests"
+NON_TEST_FILES_OK = {"conftest.py", "__init__.py"}
+REPR_LIMIT = 40
+LOGGER_METHODS = {"debug", "info", "warning", "error", "critical",
+                  "exception", "log"}
+MESSAGE_KEYWORDS = {"help", "description", "epilog"}
+MESSAGE_CALL_ATTRS = {"add_argument"} | LOGGER_METHODS
+MESSAGE_CALL_NAMES = {"print", "log_error"}
+NON_DEBUG_LOGGER_METHODS = LOGGER_METHODS - {"debug"}
+MAX_FUNC_LINES = 60
+SUBPROCESS_ALL = {"run", "Popen", "call", "check_call", "check_output"}
+SUBPROCESS_SYNC = {"run", "call", "check_call", "check_output"}
+SAFE_YAML_LOADERS = {"SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"}
+
+
+def iter_python_files(root: Path):
+    for path in sorted(root.rglob("*.py")):
+        rel = path.relative_to(root)
+        if any(part in SKIP_DIRS for part in rel.parts):
+            continue
+        yield path, rel
+
+
+def within_tests(rel: Path) -> bool:
+    return TEST_DIR_NAME in rel.parts[:-1]
+
+
+def is_sentinel(value) -> bool:
+    if value is None or isinstance(value, bool):
+        return True
+    if isinstance(value, int):
+        return value in ALLOWED_INTS
+    if isinstance(value, float):
+        return value in ALLOWED_FLOATS
+    if isinstance(value, str):
+        return len(value) < 2
+    if isinstance(value, bytes):
+        return len(value) < 1
+    return True  # Ellipsis and other oddities
+
+
+def short_repr(value) -> str:
+    text = repr(value)
+    if len(text) > REPR_LIMIT:
+        text = text[:REPR_LIMIT] + "…"
+    return text
+
+
+def name_mentions_status(node: ast.expr) -> bool:
+    if isinstance(node, ast.Name):
+        label = node.id
+    elif isinstance(node, ast.Attribute):
+        label = node.attr
+    else:
+        return False
+    label = label.lower()
+    return "status" in label or "code" in label
+
+
+def check_single_class(tree: ast.Module, report):
+    classes = [n for n in tree.body if isinstance(n, ast.ClassDef)]
+    for extra in classes[1:]:
+        report(extra.lineno, "PS101",
+               f"second class '{extra.name}' in module (also has "
+               f"'{classes[0].name}') — one class per file")
+
+
+def check_init_empty(tree: ast.Module, report):
+    for node in tree.body:
+        is_docstring = (isinstance(node, ast.Expr)
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str))
+        if not is_docstring:
+            report(node.lineno, "PS102",
+                   "__init__.py must contain no code (docstring only) — "
+                   "move this to a concrete module")
+
+
+def check_test_placement(rel: Path, tree: ast.Module, report):
+    name = rel.name
+    if within_tests(rel):
+        if not name.startswith("test_") and name not in NON_TEST_FILES_OK:
+            report(1, "PS103",
+                   f"file in {TEST_DIR_NAME}/ must be named test_*.py "
+                   "(or conftest.py)")
+        return
+    if name.startswith("test_"):
+        report(1, "PS103",
+               f"test file belongs under {TEST_DIR_NAME}/, mirroring src/")
+        return
+    for node in tree.body:
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name.startswith("test_")):
+            report(node.lineno, "PS103",
+                   f"test function '{node.name}' belongs in "
+                   f"{TEST_DIR_NAME}/test_*.py")
+
+
+def mark_constants(sub: ast.AST, *sets):
+    if sub is None:
+        return
+    for node in ast.walk(sub):
+        if isinstance(node, ast.Constant):
+            for target in sets:
+                target.add(id(node))
+
+
+def collect_exemptions(tree: ast.Module):
+    """labeled: exempt from PS106 (the literal has a name attached).
+    uncounted: additionally exempt from PS107 counting (template/structural
+    text: f-strings, dict keys, annotations, docstrings)."""
+    labeled, uncounted = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            mark_constants(node.value, labeled)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            for default in list(node.args.defaults) + list(node.args.kw_defaults):
+                if default is not None:
+                    mark_constants(default, labeled)
+        if isinstance(node, ast.JoinedStr):
+            for value in node.values:
+                if isinstance(value, ast.Constant):
+                    labeled.add(id(value))
+                    uncounted.add(id(value))
+        if isinstance(node, ast.Dict):
+            for key in node.keys:
+                if isinstance(key, ast.Constant):
+                    labeled.add(id(key))
+                    uncounted.add(id(key))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            annotations = [node.returns]
+            args = node.args
+            for arg in (args.posonlyargs + args.args + args.kwonlyargs
+                        + [args.vararg, args.kwarg]):
+                if arg is not None:
+                    annotations.append(arg.annotation)
+            for annotation in annotations:
+                mark_constants(annotation, labeled, uncounted)
+        if isinstance(node, ast.AnnAssign):
+            mark_constants(node.annotation, labeled, uncounted)
+        if isinstance(node, ast.Raise) and node.exc is not None:
+            mark_constants(node.exc, labeled, uncounted)
+        if isinstance(node, ast.Call):
+            func = node.func
+            is_message_call = (
+                (isinstance(func, ast.Name) and func.id in MESSAGE_CALL_NAMES)
+                or (isinstance(func, ast.Attribute)
+                    and func.attr in MESSAGE_CALL_ATTRS))
+            if is_message_call:
+                for arg in node.args:
+                    mark_constants(arg, labeled, uncounted)
+                for keyword in node.keywords:
+                    mark_constants(keyword.value, labeled, uncounted)
+            else:
+                for keyword in node.keywords:
+                    if keyword.arg in MESSAGE_KEYWORDS:
+                        mark_constants(keyword.value, labeled, uncounted)
+        if hasattr(ast, "MatchValue") and isinstance(node, ast.MatchValue):
+            mark_constants(node.value, labeled)
+        if hasattr(ast, "MatchSingleton") and isinstance(node, ast.MatchSingleton):
+            mark_constants(node, labeled)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
+                             ast.AsyncFunctionDef)):
+            body = node.body
+            if (body and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                labeled.add(id(body[0].value))
+                uncounted.add(id(body[0].value))
+    return labeled, uncounted
+
+
+def check_comparisons(tree: ast.Module, report) -> set:
+    """PS104/PS105 on comparisons and status-keyword arguments.
+    Returns the node ids already reported so PS106 doesn't repeat them."""
+    reported = set()
+
+    def flag(node: ast.Constant, context: ast.expr):
+        value = node.value
+        if is_sentinel(value):
+            return
+        if isinstance(value, int) and not isinstance(value, bool):
+            if value in HTTP_STATUS_RANGE and name_mentions_status(context):
+                report(node.lineno, "PS105",
+                       f"bare HTTP status {value} — use http.HTTPStatus")
+            else:
+                report(node.lineno, "PS104",
+                       f"magic number {value} — name it as an "
+                       "UPPER_SNAKE_CASE constant")
+        elif isinstance(value, float):
+            report(node.lineno, "PS104",
+                   f"magic number {value} — name it as an "
+                   "UPPER_SNAKE_CASE constant")
+        elif isinstance(value, str):
+            report(node.lineno, "PS104",
+                   f"magic string {short_repr(value)} — name it as an "
+                   "UPPER_SNAKE_CASE constant")
+        elif isinstance(value, bytes):
+            report(node.lineno, "PS104",
+                   f"magic bytes {short_repr(value)} — name them as an "
+                   "UPPER_SNAKE_CASE constant")
+        else:
+            return
+        reported.add(id(node))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            if isinstance(node.left, ast.Name) and node.left.id == "__name__":
+                continue
+            for comparator in node.comparators:
+                if isinstance(comparator, ast.Constant):
+                    flag(comparator, node.left)
+        elif isinstance(node, ast.Call):
+            for keyword in node.keywords:
+                if (keyword.arg in STATUS_KEYWORDS
+                        and isinstance(keyword.value, ast.Constant)
+                        and isinstance(keyword.value.value, int)
+                        and not isinstance(keyword.value.value, bool)
+                        and keyword.value.value in HTTP_STATUS_RANGE):
+                    report(keyword.value.lineno, "PS105",
+                           f"bare HTTP status {keyword.value.value} passed as "
+                           f"'{keyword.arg}' — use http.HTTPStatus")
+                    reported.add(id(keyword.value))
+    return reported
+
+
+def check_unlabeled_literals(tree: ast.Module, labeled: set, reported: set,
+                             report):
+    """PS106: a bare literal inside a function body must get a name first."""
+    seen = set()
+    for func in ast.walk(tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for stmt in func.body:
+            for node in ast.walk(stmt):
+                if not isinstance(node, ast.Constant):
+                    continue
+                ident = id(node)
+                if (ident in seen or ident in labeled or ident in reported
+                        or is_sentinel(node.value)):
+                    continue
+                seen.add(ident)
+                report(node.lineno, "PS106",
+                       f"unlabeled literal {short_repr(node.value)} in "
+                       "function body — assign it to a named variable or "
+                       "constant first")
+
+
+def check_repeated_literals(tree: ast.Module, uncounted: set, report):
+    """PS107: the same literal appearing twice in a file becomes a constant."""
+    groups = {}
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Constant) and id(node) not in uncounted
+                and not is_sentinel(node.value)):
+            key = (type(node.value).__name__, repr(node.value))
+            groups.setdefault(key, []).append(node.lineno)
+    for (_, value_repr), lines in sorted(groups.items(),
+                                         key=lambda item: item[1][0]):
+        if len(lines) >= 2:
+            lines_text = ", ".join(str(line) for line in lines)
+            report(lines[0], "PS107",
+                   f"literal {value_repr} used {len(lines)}x (lines "
+                   f"{lines_text}) — define it once as a constant")
+
+
+def check_exception_handlers(tree: ast.Module, report):
+    """PS108: every handler surfaces the caught error — logs it or re-raises."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ExceptHandler):
+            continue
+        meaningful = [stmt for stmt in node.body
+                      if not isinstance(stmt, ast.Pass)
+                      and not (isinstance(stmt, ast.Expr)
+                               and isinstance(stmt.value, ast.Constant))]
+        if not meaningful:
+            report(node.lineno, "PS108",
+                   "exception silently swallowed — log the caught error "
+                   "for the user or re-raise")
+            continue
+        subtree = [n for stmt in node.body for n in ast.walk(stmt)]
+        has_raise = any(isinstance(n, ast.Raise) for n in subtree)
+        exc_passed_to_call = False
+        if node.name is not None:
+            for call in subtree:
+                if not isinstance(call, ast.Call):
+                    continue
+                call_args = list(call.args) + [kw.value for kw in call.keywords]
+                for arg in call_args:
+                    if any(isinstance(n, ast.Name) and n.id == node.name
+                           for n in ast.walk(arg)):
+                        exc_passed_to_call = True
+                        break
+                if exc_passed_to_call:
+                    break
+        if has_raise or exc_passed_to_call:
+            continue
+        if node.name is None:
+            report(node.lineno, "PS108",
+                   "caught exception is not shown to the user — bind it "
+                   "(except ... as exc) and log it, or re-raise")
+        else:
+            report(node.lineno, "PS108",
+                   f"caught exception '{node.name}' is never used — log it "
+                   "for the user or re-raise")
+
+
+def check_print_calls(tree: ast.Module, report):
+    """PS109: output goes through the unified logger, not print()."""
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "print"):
+            report(node.lineno, "PS109",
+                   "print() call — route output through the unified logger "
+                   "(logging.getLogger(__name__))")
+
+
+def check_stacktrace_policy(tree: ast.Module, report):
+    """PS110: users see 'message: {exc}' at normal levels; the full stack
+    trace appears only when DEBUG is enabled."""
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)):
+            continue
+        attr = node.func.attr
+        if attr == "exception":
+            report(node.lineno, "PS110",
+                   "logger.exception() always prints a stack trace — use "
+                   "log_error() (or exc_info=logger.isEnabledFor("
+                   "logging.DEBUG)) so the trace shows only at DEBUG")
+            continue
+        if attr in NON_DEBUG_LOGGER_METHODS:
+            for keyword in node.keywords:
+                if (keyword.arg == "exc_info"
+                        and isinstance(keyword.value, ast.Constant)
+                        and keyword.value.value is True):
+                    report(keyword.value.lineno, "PS110",
+                           f"exc_info=True on logger.{attr}() prints the "
+                           "stack trace at every level — gate it with "
+                           "exc_info=logger.isEnabledFor(logging.DEBUG)")
+
+
+def check_function_size(tree: ast.Module, report):
+    """PS111: keep functions small and single-responsibility (<= 60 lines)."""
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        end = getattr(node, "end_lineno", None)
+        if not end or not node.body:
+            continue
+        body = node.body
+        first_is_doc = (
+            isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        )
+        if first_is_doc:
+            if len(body) < 2:
+                continue
+            start = body[1].lineno
+        else:
+            start = body[0].lineno
+        span = end - start + 1
+        if span > MAX_FUNC_LINES:
+            report(node.lineno, "PS111",
+                   f"function '{node.name}' spans {span} lines "
+                   f"(max {MAX_FUNC_LINES}) — split into smaller functions")
+
+
+def check_subprocess_safety(tree: ast.Module, report):
+    """PS112: disallow shell=True and require timeout= on sync subprocess calls."""
+    imported_sub = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "subprocess":
+            for alias in node.names:
+                if alias.name in SUBPROCESS_ALL:
+                    imported_sub.add(alias.asname or alias.name)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn_name = None
+        if (isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "subprocess"
+                and node.func.attr in SUBPROCESS_ALL):
+            fn_name = node.func.attr
+        elif isinstance(node.func, ast.Name) and node.func.id in imported_sub:
+            fn_name = node.func.id
+        if not fn_name:
+            continue
+        has_timeout = False
+        for kw in node.keywords:
+            if (kw.arg == "shell"
+                    and isinstance(kw.value, ast.Constant)
+                    and kw.value.value is True):
+                report(kw.value.lineno, "PS112",
+                       f"subprocess.{fn_name}() with shell=True — pass an argv "
+                       "list with shell=False")
+            if kw.arg == "timeout":
+                has_timeout = True
+        if fn_name in SUBPROCESS_SYNC and not has_timeout:
+            report(node.lineno, "PS112",
+                   f"subprocess.{fn_name}() missing explicit timeout= — always "
+                   "bound external command execution")
+
+
+def check_unsafe_apis(tree: ast.Module, report):
+    """PS113: flag insecure temp/deserialization APIs (mktemp, pickle, yaml.load)."""
+    imported_unsafe = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "tempfile":
+            for alias in node.names:
+                if alias.name == "mktemp":
+                    imported_unsafe.add(alias.asname or alias.name)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in imported_unsafe:
+            report(node.lineno, "PS113",
+                   "unsafe tempfile.mktemp() — use mkstemp() or NamedTemporaryFile()")
+        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            mod, attr = func.value.id, func.attr
+            if mod == "tempfile" and attr == "mktemp":
+                report(node.lineno, "PS113",
+                       "unsafe tempfile.mktemp() — use mkstemp() or NamedTemporaryFile()")
+            elif mod == "pickle" and attr in {"load", "loads"}:
+                report(node.lineno, "PS113",
+                       f"unsafe pickle.{attr}() — use JSON or a safe schema format")
+            elif mod == "yaml" and attr == "load":
+                loader_ok = False
+                for kw in node.keywords:
+                    if kw.arg == "Loader":
+                        val = kw.value
+                        lname = val.id if isinstance(val, ast.Name) else (
+                            val.attr if isinstance(val, ast.Attribute) else ""
+                        )
+                        if lname in SAFE_YAML_LOADERS:
+                            loader_ok = True
+                if not loader_ok:
+                    report(node.lineno, "PS113",
+                           "unsafe yaml.load() without SafeLoader — use yaml.safe_load()")
+
+
+def check_file(path: Path, rel: Path, violations: list):
+    def report(lineno: int, code: str, message: str):
+        violations.append(f"{rel}:{lineno}: {code} {message}")
+
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError) as exc:
+        report(getattr(exc, "lineno", 1) or 1, "PS100", f"cannot parse: {exc}")
+        return
+
+    check_single_class(tree, report)
+    if rel.name == "__init__.py":
+        check_init_empty(tree, report)
+    check_test_placement(rel, tree, report)
+    if not within_tests(rel):
+        labeled, uncounted = collect_exemptions(tree)
+        reported = check_comparisons(tree, report)
+        check_unlabeled_literals(tree, labeled, reported, report)
+        check_repeated_literals(tree, uncounted, report)
+        check_exception_handlers(tree, report)
+        check_print_calls(tree, report)
+        check_stacktrace_policy(tree, report)
+        check_function_size(tree, report)
+        check_subprocess_safety(tree, report)
+        check_unsafe_apis(tree, report)
+
+
+def main() -> int:
+    root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+    if not root.is_dir():
+        print(f"check-python-standards: not a directory: {root}", file=sys.stderr)
+        return 2
+
+    violations: list = []
+    checked = 0
+    for path, rel in iter_python_files(root):
+        checked += 1
+        check_file(path, rel, violations)
+
+    for line in violations:
+        print(line)
+    print(f"check-python-standards: {checked} files checked, "
+          f"{len(violations)} violations")
+    return 1 if violations else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

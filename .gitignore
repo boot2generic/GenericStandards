@@ -1,0 +1,19 @@
+# Local LLM / AI harness directories & local secrets — never tracked in git
+.standards/
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.agent/
+.agents/
+AGENTS.md
+AGENTS.local.md
+GEMINI.md
+.herdr/
+.cursor/
+.aider*
+.skill-backups/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
