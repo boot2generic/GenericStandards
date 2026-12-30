@@ -217,6 +217,70 @@ else
   fail "Completeness Mandate missing from installed AGENTS.md or Antigravity rules"
 fi
 
+# --- multi-agent auto-detection in --user mode (claude, codex, opencode, cursor, .agents, agy) ---
+MA_HOME="$WORK/multi-agent-home"
+mkdir -p "$MA_HOME/.claude" "$MA_HOME/.codex" "$MA_HOME/.config/opencode" "$MA_HOME/.cursor"
+printf '{\n  "model": "local-llm",\n  "includeCoAuthoredBy": true\n}\n' >"$MA_HOME/.claude/settings.json"
+chmod 0600 "$MA_HOME/.claude/settings.json"
+printf '# My Claude Notes\nKeep Claude note!\n' >"$MA_HOME/.claude/CLAUDE.md"
+HOME="$MA_HOME" XDG_DATA_HOME="$MA_HOME/.local/share" XDG_CONFIG_HOME="$MA_HOME/.config" \
+  bash "$INSTALL" --user --no-telemetry --force >/dev/null
+HOME="$MA_HOME" XDG_DATA_HOME="$MA_HOME/.local/share" XDG_CONFIG_HOME="$MA_HOME/.config" \
+  bash "$INSTALL" --user --no-telemetry --force >/dev/null
+
+MA_DATA="$MA_HOME/.local/share/generic-standards"
+CLAUDE_MODE="$(stat -c '%a' "$MA_HOME/.claude/settings.json")"
+if [ -f "$MA_HOME/.claude/skills/project-build/SKILL.md" ] \
+   && grep -q "$MA_DATA/shared/standards-digest.md" "$MA_HOME/.claude/skills/project-build/SKILL.md" \
+   && [ -f "$MA_HOME/.claude/agents/coder-agent.md" ] \
+   && [ -x "$MA_HOME/.claude/shared/run-gate.sh" ] \
+   && [ "$CLAUDE_MODE" = "600" ] \
+   && grep -q 'Keep Claude note!' "$MA_HOME/.claude/CLAUDE.md" \
+   && grep -q 'BEGIN GENERIC-STANDARDS' "$MA_HOME/.claude/CLAUDE.md" \
+   && grep -q 'Completeness mandate' "$MA_HOME/.claude/CLAUDE.md" \
+   && python3 - "$MA_HOME/.claude/settings.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["model"] == "local-llm"
+assert d["includeCoAuthoredBy"] is False
+assert d["attribution"] == {"commit": "", "pr": ""}
+assert d["env"]["DO_NOT_TRACK"] == "1"
+pre = d["hooks"]["PreToolUse"]
+guards = [g for g in pre if any("guard-command.py" in h.get("command", "") for h in g.get("hooks", []))]
+assert len(guards) == 1
+PY
+then
+  ok "user mode auto-detects Claude Code (~/.claude skills/agents/shared/CLAUDE.md/settings.json)"
+else
+  fail "user mode Claude Code auto-detection failed (mode=$CLAUDE_MODE)"
+fi
+
+if grep -q 'Completeness mandate' "$MA_HOME/.codex/AGENTS.md" \
+   && [ -f "$MA_HOME/.agents/skills/project-build/SKILL.md" ] \
+   && grep -q 'Completeness mandate' "$MA_HOME/.config/opencode/AGENTS.md" \
+   && [ -f "$MA_HOME/.config/opencode/skills/project-build/SKILL.md" ] \
+   && grep -q 'alwaysApply: true' "$MA_HOME/.cursor/rules/generic-standards.mdc" \
+   && grep -q 'Completeness mandate' "$MA_HOME/.cursor/rules/generic-standards.mdc" \
+   && [ -f "$MA_HOME/.gemini/config/plugins/generic-standards/plugin.json" ]; then
+  ok "user mode auto-detects Codex, OpenCode, Cursor, ~/.agents/skills, and Antigravity"
+else
+  fail "user mode Codex/OpenCode/Cursor/.agents/agy auto-detection failed"
+fi
+
+# --- multi-agent auto-detection in --project mode (.claude + .cursor) ---
+MA_PROJ="$WORK/multi-agent-proj"
+mkdir -p "$MA_PROJ/.claude" "$MA_PROJ/.cursor"
+bash "$INSTALL" --project "$MA_PROJ" --force >/dev/null
+if [ -f "$MA_PROJ/.claude/skills/project-build/SKILL.md" ] \
+   && [ -f "$MA_PROJ/.claude/agents/coder-agent.md" ] \
+   && grep -q '"includeCoAuthoredBy"[[:space:]]*:[[:space:]]*false' "$MA_PROJ/.claude/settings.json" \
+   && grep -q 'Completeness mandate' "$MA_PROJ/CLAUDE.md" \
+   && grep -q 'alwaysApply: true' "$MA_PROJ/.cursor/rules/generic-standards.mdc"; then
+  ok "project mode auto-detects existing .claude and .cursor harnesses"
+else
+  fail "project mode .claude/.cursor auto-detection failed"
+fi
+
 echo
 echo "install: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

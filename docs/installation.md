@@ -1,27 +1,42 @@
 # Installation
 
-This guide explains how to install GenericStandards into a project repository or a user profile, configure targets, and manage backups and settings.
+This guide explains how to install GenericStandards into a project repository or a user profile, how multi-agent auto-detection works, and how backups and settings are managed.
 
 Parent: [README.md](../README.md)
 
 ## Install Modes
 
-| Mode | Command | Target Locations |
+| Mode | Command | Default Behavior (`--targets auto`) |
 |---|---|---|
-| Project (default) | `./install.sh --project [DIR]` | `DIR/.standards/`, `DIR/AGENTS.md`, `DIR/.agents/skills.json`, `DIR/.agents/hooks.json` |
-| User | `./install.sh --user` | `${XDG_DATA_HOME:-~/.local/share}/generic-standards/` and `~/.gemini/config/plugins/generic-standards/` |
+| Project (default) | `./install.sh --project [DIR]` | Installs `DIR/.standards/`, `DIR/AGENTS.md`, `DIR/.agents/{skills,hooks}.json`, plus `claude` or `cursor` files if those folders already exist in `DIR`. |
+| User | `./install.sh --user` | Installs `${XDG_DATA_HOME:-~/.local/share}/generic-standards/`, the native Antigravity (`agy`) plugin, and every other detected user-level agent harness on the machine. |
 
-In `--project` mode, `DIR` defaults to the current working directory. In `--user` mode, the installer rewrites relative `.standards/shared/` and `.standards/agents/` references inside installed skills and agents to absolute paths under the user data directory.
+In `--project` mode, `DIR` defaults to the current working directory. In `--user` mode, the installer rewrites relative `.standards/shared/` and `.standards/agents/` references inside installed skills and agents to absolute paths before syncing them into each detected harness.
 
 > **Warning:** Do not run `./install.sh --project .` inside the GenericStandards source repository. The installer detects self-installation and exits with an error.
+
+## Supported Agent Harnesses and Auto-Detection
+
+By default (`--targets auto`), the installer configures core targets (`standards`, `agents-md`, `agy`) and automatically enables any additional harness detected in `$HOME` or `DIR`. Clean machines never receive directories for agents that are not installed.
+
+| Target Name | Auto-Detection Trigger | `--user` Paths Written | `--project DIR` Paths Written |
+|---|---|---|---|
+| `standards` | Always enabled in `auto` | `~/.local/share/generic-standards/{skills,agents,shared,settings.json}` | `DIR/.standards/{skills,agents,shared,settings.json}` |
+| `agents-md` | Always enabled in `auto` | `~/.local/share/generic-standards/AGENTS.md` | `DIR/AGENTS.md` (managed block) |
+| `agy` | Always enabled in `auto` | `~/.gemini/config/plugins/generic-standards/` (plugin + `rules/AGENTS.md` + `hooks.json` + 11 skills) | `DIR/.agents/skills.json`, `DIR/.agents/hooks.json` |
+| `claude` | `~/.claude` or `~/.local/bin/claude` (`--user`); `DIR/.claude` or `DIR/CLAUDE.md` (`--project`) | `~/.claude/{skills,agents,shared,settings.json,CLAUDE.md}` | `DIR/.claude/{skills,agents,settings.json}`, `DIR/CLAUDE.md` |
+| `codex` | `~/.codex` or `~/.local/bin/codex` (`--user`) | `~/.codex/AGENTS.md` (also enables `agents-dir`) | Reads `DIR/AGENTS.md` |
+| `opencode` | `~/.config/opencode` or `~/.local/bin/opencode` (`--user`) | `~/.config/opencode/{AGENTS.md,skills/project-*}` | Reads `DIR/AGENTS.md` |
+| `cursor` | `~/.cursor` or `~/.local/bin/cursor` (`--user`); `DIR/.cursor` (`--project`) | `~/.cursor/rules/generic-standards.mdc` | `DIR/.cursor/rules/generic-standards.mdc` |
+| `agents-dir` | `~/.agents` or `codex` active (`--user`) | `~/.agents/skills/project-*` | Uses `DIR/.agents/skills.json` |
 
 ## Command Options
 
 | Option | Behavior |
 |---|---|
-| `--project [DIR]` | Install into `DIR/.standards/` and update project harness files. |
-| `--user` | Install into user data storage and stage the native Antigravity (`agy`) plugin. |
-| `--targets LIST` | Select a comma-separated subset of targets: `standards`, `agents-md`, `agy` (default: all three). |
+| `--project [DIR]` | Install into `DIR/.standards/` and detected project harnesses. |
+| `--user` | Install globally into user storage and every detected user agent harness. |
+| `--targets LIST` | Choose `auto` (default), `all`, or a comma-separated subset of target names from the table above. |
 | `--no-telemetry` | Merge offline privacy environment variables and deny `WebFetch` and `WebSearch` in `settings.json`. |
 | `--local-llm` | Alias of `--no-telemetry` for offline local-LLM setups. |
 | `--no-hooks` | Skip registering the `guard-command.py` `PreToolUse` hook in `settings.json` and `hooks.json`. |
@@ -31,44 +46,29 @@ In `--project` mode, `DIR` defaults to the current working directory. In `--user
 
 ## Install Procedure
 
-1. Preview the install targets before writing files:
+1. Preview which targets the installer detects before writing files:
    ```sh
-   ./install.sh --project /path/to/project --dry-run
+   ./install.sh --user --dry-run
    ```
-2. Run the project install (or `--user` for a global install):
+2. Install globally for all detected agents on your machine (for example, Antigravity and Claude Code):
    ```sh
-   ./install.sh --project /path/to/project
+   ./install.sh --user --force
    ```
-3. To install only specific integrations, pass `--targets`:
+3. To target specific harnesses explicitly, pass `--targets`:
    ```sh
-   ./install.sh --project /path/to/project --targets standards,agents-md,agy
+   ./install.sh --user --targets standards,agy,claude --force
    ```
-4. Restart your LLM harness or reload skills so the harness detects the installed components.
-
-## Target Details
-
-### Project Target (`.standards/`, `AGENTS.md`, `.agents/`)
-
-- Copies all 11 skills, 5 subagent specs, and 12 shared files into `.standards/` and marks the 8 shared scripts executable.
-- Writes or updates a managed `<!-- BEGIN GENERIC-STANDARDS -->` block in `AGENTS.md` without altering existing user notes.
-- Registers `.standards/skills` in `.agents/skills.json` and registers `guard-command.py` in `.agents/hooks.json` (unless `--no-hooks` is set).
-
-### User Target and Antigravity (`agy`) Plugin
-
-- Installs suite files under `~/.local/share/generic-standards/` (or `$XDG_DATA_HOME/generic-standards/`).
-- Stages a native Antigravity plugin at `${AGY_CONFIG_DIR:-~/.gemini/config}/plugins/generic-standards/` containing `plugin.json`, `hooks.json`, `rules/AGENTS.md`, and all 11 skills.
-- Strips harness-specific `allowed-tools:` frontmatter from plugin skill copies so `agy plugin validate --strict` passes with zero warnings.
+4. Restart your LLM harness or reload skills so each agent loads the updated rules and hooks.
 
 ## Backups and Preserved Files
 
-- Before replacing an existing suite-owned file or `settings.json`, the installer copies the original to `<target>/.skill-backups/<YYYYMMDD-HHMMSS>/`.
-- Existing Antigravity plugins are backed up to `${AGY_CONFIG_DIR:-~/.gemini/config}/.skill-backups/<timestamp>/`.
-- The installer never modifies skills, agents, or files outside its own component list.
+- Before replacing an existing suite-owned file or `settings.json`, the installer backs up the original under `<target>/.skill-backups/<YYYYMMDD-HHMMSS>/`.
+- Unrelated user skills, plugins, sessions, credentials, and text outside `<!-- BEGIN GENERIC-STANDARDS -->` markers in `AGENTS.md` or `CLAUDE.md` are never modified.
 - `shared/project-context.md` is installed once as a template and is never overwritten during reinstalls.
 
 ## `settings.json` Merging and Privacy Mode
 
-The installer updates `<target>/settings.json` atomically while preserving existing keys, unrelated hooks, and file permissions (defaulting to `0600` on new files).
+The installer updates `settings.json` atomically while preserving existing keys (`model`, `env`), unrelated hooks, and file permissions (defaulting to `0600` on new files).
 
 | Setting | Written Value |
 |---|---|

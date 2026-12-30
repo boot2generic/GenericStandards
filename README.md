@@ -17,17 +17,17 @@ The suite standardizes the software lifecycle: scaffold, plan, build, update, an
 Run `install.sh` from this repository to install the suite into a project or user profile.
 
 ```sh
-# Install into a project (.standards/, AGENTS.md, .agents/skills.json, .agents/hooks.json)
+# Install into a project (.standards/, AGENTS.md, .agents/, plus detected .claude/.cursor)
 ./install.sh --project /path/to/project
 
-# Install into user configuration (~/.local/share/generic-standards/ and Antigravity plugin)
-./install.sh --user
+# Install globally for every detected agent (Antigravity, Claude Code, Codex, OpenCode, Cursor, ~/.agents)
+./install.sh --user --force
 
-# Install user profile with offline privacy controls (DO_NOT_TRACK and WebFetch/WebSearch deny)
-./install.sh --user --no-telemetry
+# Install globally with offline privacy controls (DO_NOT_TRACK and WebFetch/WebSearch deny)
+./install.sh --user --no-telemetry --force
 
-# Preview installation actions without modifying files
-./install.sh --project /path/to/project --dry-run
+# Preview detected targets and actions without modifying files
+./install.sh --user --dry-run
 ```
 
 > **Note:** The installer refuses to install into its own source repository. It backs up replaced suite files to `.skill-backups/<timestamp>/` and preserves `shared/project-context.md`.

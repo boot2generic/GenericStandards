@@ -2,7 +2,8 @@
 #
 # install.sh — install the GenericStandards General LLM project-lifecycle skill
 # suite for any LLM workflow: local LLMs (vLLM / llama.cpp / Ollama),
-# AGENTS.md-compatible harnesses, Herdr, Antigravity (agy), and CLI/IDE agents.
+# Antigravity (agy), Claude Code, Codex, OpenCode, Cursor, Herdr, and any
+# AGENTS.md-compatible CLI or IDE harness.
 #
 # Installs:
 #   skills/  : 11 general LLM skills (project-setup, project-plan, project-build,
@@ -15,20 +16,19 @@
 #              project-standards.md, standards-digest.md,
 #              project-context.md (template; never overwritten)
 #   settings : sets "includeCoAuthoredBy": false, "attribution": {"commit":"","pr":""},
-#              and PreToolUse guard hook in <target>/settings.json (preserving keys & mode).
-#   agy      : project mode writes .agents/{skills,hooks}.json; user mode installs a
-#              native Antigravity plugin at ~/.gemini/config/plugins/generic-standards/.
-#   AGENTS.md: project mode writes/updates a managed block in <project>/AGENTS.md so
-#              any AGENTS.md-compatible LLM harness shares the digest and tool paths.
+#              and PreToolUse guard hook in settings.json (preserving keys & 0600 mode).
+#   agents   : auto-detects installed harnesses in --user / --project mode and configures
+#              Antigravity (agy), Claude Code (~/.claude), Codex (~/.codex), OpenCode
+#              (~/.config/opencode), Cursor (~/.cursor/rules), ~/.agents/skills, and AGENTS.md.
 #
 # Modes:
-#   --project [DIR]   Install into DIR/.standards/ (default; DIR defaults to current dir).
+#   --project [DIR]   Install into DIR/.standards/ and detected project harnesses (default).
 #   --user            Install into ${XDG_DATA_HOME:-~/.local/share}/generic-standards/
-#                     and ~/.gemini/config/plugins/generic-standards/.
-#                     Rewrites .standards/shared/ and .standards/agents/ refs to absolute paths.
+#                     plus Antigravity plugin and every detected user-level agent harness.
 #
 # Options:
-#   --targets LIST    Comma-separated targets: standards,agents-md,agy (default: all three).
+#   --targets LIST    Comma-separated targets: auto (default), all, or any subset of:
+#                     standards,agents-md,agy,claude,codex,opencode,cursor,agents-dir
 #   --no-telemetry    Also merge generic offline/privacy env kill-switches and
 #   --local-llm       WebFetch/WebSearch deny into settings.json (alias of --no-telemetry).
 #   --no-hooks        Skip installing PreToolUse safety hooks (guard-command.py).
@@ -84,7 +84,7 @@ SRC="$SCRIPT_DIR"
 # ----- defaults / arg parsing -----
 MODE="project"
 PROJECT_DIR="$(pwd)"
-TARGETS_CSV="standards,agents-md,agy"
+TARGETS_CSV="auto"
 NO_TELEMETRY=0
 ENABLE_HOOKS=1
 FORCE=0
@@ -106,13 +106,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-has_target() {
-  case ",${TARGETS_CSV}," in
-    *",$1,"*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
 if [ "$MODE" = "user" ]; then
   DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
   TARGET="${DATA_HOME%/}/generic-standards"
@@ -121,7 +114,88 @@ else
   PROJ_ROOT="${PROJECT_DIR%/}"
   TARGET="${PROJ_ROOT}/.standards"
 fi
+
 AGY_CFG_DIR="${AGY_CONFIG_DIR:-$HOME/.gemini/config}"
+CLAUDE_CFG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+CODEX_CFG_DIR="${CODEX_HOME:-$HOME/.codex}"
+OPENCODE_CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+CURSOR_CFG_DIR="$HOME/.cursor"
+AGENTS_HOME_DIR="$HOME/.agents"
+
+# ----- resolve --targets (auto / all / explicit CSV) -----
+ACTIVE_TARGETS=","
+add_target() {
+  case "$ACTIVE_TARGETS" in
+    *",$1,"*) ;;
+    *) ACTIVE_TARGETS="${ACTIVE_TARGETS}$1," ;;
+  esac
+}
+has_target() {
+  case "$ACTIVE_TARGETS" in
+    *",$1,"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+IFS=',' read -r -a _REQ_TARGETS <<<"$TARGETS_CSV"
+for _t in "${_REQ_TARGETS[@]}"; do
+  case "$_t" in
+    auto)
+      add_target standards
+      add_target agents-md
+      add_target agy
+      if [ "$MODE" = "user" ]; then
+        if [ -d "$CLAUDE_CFG_DIR" ] || [ -x "$HOME/.local/bin/claude" ]; then
+          add_target claude
+        fi
+        if [ -d "$CODEX_CFG_DIR" ] || [ -x "$HOME/.local/bin/codex" ]; then
+          add_target codex
+          add_target agents-dir
+        fi
+        if [ -d "$OPENCODE_CFG_DIR" ] || [ -x "$HOME/.local/bin/opencode" ]; then
+          add_target opencode
+        fi
+        if [ -d "$CURSOR_CFG_DIR" ] || [ -x "$HOME/.local/bin/cursor" ]; then
+          add_target cursor
+        fi
+        if [ -d "$AGENTS_HOME_DIR" ]; then
+          add_target agents-dir
+        fi
+      else
+        if [ -d "$PROJ_ROOT/.claude" ] || [ -f "$PROJ_ROOT/CLAUDE.md" ]; then
+          add_target claude
+        fi
+        if [ -d "$PROJ_ROOT/.cursor" ]; then
+          add_target cursor
+        fi
+      fi
+      ;;
+    all)
+      add_target standards
+      add_target agents-md
+      add_target agy
+      add_target claude
+      add_target cursor
+      if [ "$MODE" = "user" ]; then
+        add_target codex
+        add_target opencode
+        add_target agents-dir
+      fi
+      ;;
+    standards|agents-md|agy|claude|codex|opencode|cursor|agents-dir)
+      add_target "$_t"
+      ;;
+    "")
+      ;;
+    *)
+      echo "Unknown target: $_t" >&2
+      usage 1
+      ;;
+  esac
+done
+
+RESOLVED_TARGETS="${ACTIVE_TARGETS#,}"
+RESOLVED_TARGETS="${RESOLVED_TARGETS%,}"
 
 # ----- sanity checks -----
 SRC_REAL="$(cd "$SRC" && pwd -P)"
@@ -152,84 +226,67 @@ run() {
 
 say "Installing GenericStandards General LLM skill suite"
 say "  source:  $SRC"
-say "  target:  $TARGET   (mode: $MODE, targets: $TARGETS_CSV)"
+say "  target:  $TARGET   (mode: $MODE, targets: $RESOLVED_TARGETS)"
 [ "$DRY_RUN" = 1 ] && say "  *** DRY RUN — no changes will be made ***"
 say ""
 
-backup_existing() {
-  local rel="$1"
-  local full="$TARGET/$rel"
+backup_path() {
+  local base_dir="$1" backup_dir="$2" rel="$3"
+  local full="$base_dir/$rel"
   [ -e "$full" ] || return 0
-  run mkdir -p "$BACKUP/$(dirname "$rel")"
-  run cp -R "$full" "$BACKUP/$rel"
+  run mkdir -p "$backup_dir/$(dirname "$rel")"
+  run cp -R -- "$full" "$backup_dir/$rel"
   say "  backed up existing $rel"
 }
 
-install_item() {
-  local src="$1" rel="$2"
-  local full="$TARGET/$rel"
+install_item_to() {
+  local src="$1" base_dir="$2" backup_dir="$3" rel="$4"
+  local full="$base_dir/$rel"
   if [ -e "$full" ] && [ "$FORCE" != 1 ] && [ "$DRY_RUN" != 1 ]; then
     printf "  '%s' exists. Replace? [y/N] " "$rel"
     read -r ans </dev/tty || ans="n"
     case "$ans" in y|Y) ;; *) say "  skipped $rel"; return 0 ;; esac
   fi
-  backup_existing "$rel"
+  backup_path "$base_dir" "$backup_dir" "$rel"
+  run mkdir -p "$(dirname "$full")"
   run rm -rf -- "$full"
   run cp -R -- "$src" "$full"
   say "  installed $rel"
 }
 
-# ----- Canonical general LLM standards target (also hosts shared/ scripts for agy/AGENTS.md) -----
-if has_target standards || has_target agy || has_target agents-md; then
-  run mkdir -p "$TARGET/skills" "$TARGET/agents" "$TARGET/shared"
-
-  say "Skills:"
+sync_suite_skills_dir() {
+  local src_skills="$1" dst_skills="$2" backup_dir="$3"
+  run mkdir -p "$dst_skills"
+  local s
   for s in "${SKILLS[@]}"; do
-    [ -d "$SRC/skills/$s" ] || { say "  WARN: source skill missing: $s"; continue; }
-    install_item "$SRC/skills/$s" "skills/$s"
+    [ -d "$src_skills/$s" ] || continue
+    if [ -e "$dst_skills/$s" ]; then
+      run mkdir -p "$backup_dir/skills"
+      run cp -R -- "$dst_skills/$s" "$backup_dir/skills/$s"
+    fi
+    run rm -rf -- "$dst_skills/$s"
+    run cp -R -- "$src_skills/$s" "$dst_skills/$s"
   done
+  say "  synced ${#SKILLS[@]} skills into $dst_skills"
+}
 
-  say "Agents:"
-  for a in "${AGENTS[@]}"; do
-    [ -f "$SRC/agents/$a.md" ] || { say "  WARN: source agent missing: $a"; continue; }
-    install_item "$SRC/agents/$a.md" "agents/$a.md"
-  done
-
-  say "Shared:"
-  for f in "${SHARED_FILES[@]}"; do
-    [ -f "$SRC/shared/$f" ] || { say "  WARN: source shared file missing: $f"; continue; }
-    install_item "$SRC/shared/$f" "shared/$f"
-  done
-  if [ -e "$TARGET/shared/$CONTEXT_FILE" ]; then
-    say "  kept existing shared/$CONTEXT_FILE (not overwritten)"
-  else
-    run cp -- "$SRC/shared/$CONTEXT_FILE" "$TARGET/shared/$CONTEXT_FILE"
-    say "  installed shared/$CONTEXT_FILE (template)"
-  fi
-
-  for ex in "${EXEC_SHARED[@]}"; do
-    [ "$DRY_RUN" = 1 ] || [ -f "$TARGET/shared/$ex" ] && run chmod +x "$TARGET/shared/$ex"
-  done
-fi
-
-# ----- settings.json: attribution, PreToolUse guard hook, optional --no-telemetry -----
-if has_target standards; then
-  SETTINGS="$TARGET/settings.json"
-  if [ "$MODE" = "user" ]; then
-    GUARD_CMD="python3 \"$TARGET/shared/guard-command.py\""
-  else
-    GUARD_CMD="python3 .standards/shared/guard-command.py"
-  fi
-  say ""
-  say "Settings (human-only attribution$([ "$ENABLE_HOOKS" = 1 ] && printf ' + PreToolUse guard')$([ "$NO_TELEMETRY" = 1 ] && printf ' + offline/local-LLM privacy')):"
-
+merge_settings_json() {
+  local settings_path="$1" guard_cmd="$2" backup_dir="$3"
   if [ "$DRY_RUN" = 1 ]; then
-    say "  [dry-run] merge includeCoAuthoredBy=false and attribution={commit:\"\",pr:\"\"} into $SETTINGS"
-    [ "$ENABLE_HOOKS" = 1 ] && say "  [dry-run] merge PreToolUse guard hook into $SETTINGS"
-    [ "$NO_TELEMETRY" = 1 ] && say "  [dry-run] merge offline/local-LLM privacy env + WebFetch/WebSearch deny into $SETTINGS"
-  elif command -v python3 >/dev/null 2>&1; then
-    [ -f "$SETTINGS" ] && backup_existing "settings.json"
-    python3 - "$SETTINGS" "$NO_TELEMETRY" "$ENABLE_HOOKS" "$GUARD_CMD" <<'PY'
+    say "  [dry-run] merge includeCoAuthoredBy=false and attribution={commit:\"\",pr:\"\"} into $settings_path"
+    [ "$ENABLE_HOOKS" = 1 ] && say "  [dry-run] merge PreToolUse guard hook into $settings_path"
+    [ "$NO_TELEMETRY" = 1 ] && say "  [dry-run] merge offline/local-LLM privacy env + WebFetch/WebSearch deny into $settings_path"
+    return 0
+  fi
+
+  if [ -f "$settings_path" ]; then
+    mkdir -p "$backup_dir"
+    cp -- "$settings_path" "$backup_dir/settings.json"
+    say "  backed up existing $settings_path"
+  fi
+
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$settings_path" "$NO_TELEMETRY" "$ENABLE_HOOKS" "$guard_cmd" <<'PY'
 import json
 import os
 import stat
@@ -319,26 +376,127 @@ except Exception:
         pass
     raise
 PY
-    say "  updated $SETTINGS (includeCoAuthoredBy=false, attribution cleared, mode preserved)"
+    say "  updated $settings_path (includeCoAuthoredBy=false, attribution cleared, mode preserved)"
   else
-    if [ ! -f "$SETTINGS" ]; then
-      printf '{\n  "includeCoAuthoredBy": false,\n  "attribution": {\n    "commit": "",\n    "pr": ""\n  }\n}\n' >"$SETTINGS"
-      chmod 0600 "$SETTINGS"
-      say "  created $SETTINGS"
+    mkdir -p "$(dirname "$settings_path")"
+    if [ ! -f "$settings_path" ]; then
+      printf '{\n  "includeCoAuthoredBy": false,\n  "attribution": {\n    "commit": "",\n    "pr": ""\n  }\n}\n' >"$settings_path"
+      chmod 0600 "$settings_path"
+      say "  created $settings_path"
     elif command -v jq >/dev/null 2>&1; then
-      backup_existing "settings.json"
+      local tmp
       tmp="$(mktemp)"
-      if jq '.includeCoAuthoredBy = false | .attribution = ((.attribution // {}) + {"commit": "", "pr": ""})' "$SETTINGS" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
-        mv "$tmp" "$SETTINGS"
-        say "  merged attribution rules into $SETTINGS (via jq)"
+      if jq '.includeCoAuthoredBy = false | .attribution = ((.attribution // {}) + {"commit": "", "pr": ""})' "$settings_path" >"$tmp" 2>/dev/null && [ -s "$tmp" ]; then
+        mv "$tmp" "$settings_path"
+        say "  merged attribution rules into $settings_path (via jq)"
       else
         rm -f "$tmp"
-        say "  WARN: could not merge $SETTINGS via jq"
+        say "  WARN: could not merge $settings_path via jq"
       fi
     else
-      say "  WARN: could not merge $SETTINGS automatically (no python3/jq)."
+      say "  WARN: could not merge $settings_path automatically (no python3/jq)."
     fi
   fi
+}
+
+write_managed_markdown() {
+  local md_path="$1" digest_path="$2" cmd_prefix="$3"
+  if [ "$DRY_RUN" = 1 ]; then
+    say "  [dry-run] update managed standards block in $md_path"
+    return 0
+  fi
+  mkdir -p "$(dirname "$md_path")"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$md_path" "$digest_path" "$cmd_prefix" <<'PY'
+import sys
+from pathlib import Path
+
+md_path = Path(sys.argv[1])
+digest_path = Path(sys.argv[2])
+cmd_prefix = sys.argv[3]
+begin = "<!-- BEGIN GENERIC-STANDARDS -->"
+end = "<!-- END GENERIC-STANDARDS -->"
+
+digest = digest_path.read_text(encoding="utf-8").strip()
+block = (
+    f"{begin}\n"
+    f"{digest}\n\n"
+    "### Suite Commands\n"
+    f"- Full validation gate: `{cmd_prefix}/run-gate.sh [--live tab|pane|auto]`\n"
+    f"- Live visible test/view runner (Herdr/tmux): `{cmd_prefix}/live-runner.sh run --name <slug> -- <cmd>`\n"
+    f"- Stack detection: `{cmd_prefix}/detect-stack.sh`\n"
+    f"- Hygiene check: `python3 {cmd_prefix}/check-hygiene.py .`\n"
+    f"{end}\n"
+)
+
+if md_path.is_file():
+    existing = md_path.read_text(encoding="utf-8")
+    if begin in existing and end in existing:
+        pre = existing.split(begin, 1)[0]
+        post = existing.split(end, 1)[1].lstrip("\n")
+        new_text = pre + block + ("\n" + post if post else "")
+    else:
+        sep = "\n\n" if existing and not existing.endswith("\n\n") else ""
+        new_text = existing.rstrip("\n") + sep + block if existing.strip() else block
+else:
+    new_text = block
+
+md_path.write_text(new_text, encoding="utf-8")
+PY
+    say "  updated managed standards block in $md_path"
+  else
+    {
+      printf '<!-- BEGIN GENERIC-STANDARDS -->\n'
+      cat "$digest_path"
+      printf '\n<!-- END GENERIC-STANDARDS -->\n'
+    } >"$md_path"
+    say "  wrote $md_path"
+  fi
+}
+
+# ----- Canonical general LLM standards target (hosts shared/ scripts and rewritten skills) -----
+if has_target standards || has_target agy || has_target agents-md || has_target claude || has_target codex || has_target opencode || has_target cursor || has_target agents-dir; then
+  run mkdir -p "$TARGET/skills" "$TARGET/agents" "$TARGET/shared"
+
+  say "Skills:"
+  for s in "${SKILLS[@]}"; do
+    [ -d "$SRC/skills/$s" ] || { say "  WARN: source skill missing: $s"; continue; }
+    install_item_to "$SRC/skills/$s" "$TARGET" "$BACKUP" "skills/$s"
+  done
+
+  say "Agents:"
+  for a in "${AGENTS[@]}"; do
+    [ -f "$SRC/agents/$a.md" ] || { say "  WARN: source agent missing: $a"; continue; }
+    install_item_to "$SRC/agents/$a.md" "$TARGET" "$BACKUP" "agents/$a.md"
+  done
+
+  say "Shared:"
+  for f in "${SHARED_FILES[@]}"; do
+    [ -f "$SRC/shared/$f" ] || { say "  WARN: source shared file missing: $f"; continue; }
+    install_item_to "$SRC/shared/$f" "$TARGET" "$BACKUP" "shared/$f"
+  done
+  if [ -e "$TARGET/shared/$CONTEXT_FILE" ]; then
+    say "  kept existing shared/$CONTEXT_FILE (not overwritten)"
+  else
+    run cp -- "$SRC/shared/$CONTEXT_FILE" "$TARGET/shared/$CONTEXT_FILE"
+    say "  installed shared/$CONTEXT_FILE (template)"
+  fi
+
+  for ex in "${EXEC_SHARED[@]}"; do
+    [ "$DRY_RUN" = 1 ] || [ -f "$TARGET/shared/$ex" ] && run chmod +x "$TARGET/shared/$ex"
+  done
+fi
+
+# ----- settings.json (canonical target) -----
+if has_target standards; then
+  if [ "$MODE" = "user" ]; then
+    GUARD_CMD="python3 \"$TARGET/shared/guard-command.py\""
+  else
+    GUARD_CMD="python3 .standards/shared/guard-command.py"
+  fi
+  say ""
+  say "Settings (human-only attribution$([ "$ENABLE_HOOKS" = 1 ] && printf ' + PreToolUse guard')$([ "$NO_TELEMETRY" = 1 ] && printf ' + offline/local-LLM privacy')):"
+  merge_settings_json "$TARGET/settings.json" "$GUARD_CMD" "$BACKUP"
 fi
 
 # ----- user-mode: rewrite relative .standards/ refs to absolute paths -----
@@ -447,7 +605,7 @@ PY
       fi
       rm -rf -- "$AGY_PLUGIN"
       mkdir -p "$AGY_PLUGIN/rules" "$AGY_PLUGIN/skills"
-      printf '{\n  "name": "generic-standards",\n  "version": "1.2.0",\n  "description": "Portable general LLM skills, deterministic quality gate, live runner, guard hooks, and standards."\n}\n' >"$AGY_PLUGIN/plugin.json"
+      printf '{\n  "name": "generic-standards",\n  "version": "1.3.0",\n  "description": "Portable general LLM skills, deterministic quality gate, live runner, guard hooks, and standards."\n}\n' >"$AGY_PLUGIN/plugin.json"
 
       if [ "$ENABLE_HOOKS" = 1 ]; then
         python3 - "$AGY_PLUGIN/hooks.json" "$TARGET/shared/guard-command.py" <<'PY'
@@ -514,6 +672,115 @@ EOF
   fi
 fi
 
+# ----- Claude Code target (auto-detected when ~/.claude or project .claude exists) -----
+if has_target claude; then
+  say ""
+  say "Claude Code:"
+  if [ "$MODE" = "user" ]; then
+    CLAUDE_DIR="$CLAUDE_CFG_DIR"
+    CLAUDE_BACKUP="$CLAUDE_DIR/.skill-backups/$TS"
+    CLAUDE_GUARD_CMD="python3 \"$TARGET/shared/guard-command.py\""
+    CLAUDE_MD="$CLAUDE_DIR/CLAUDE.md"
+    CLAUDE_CMD_PREFIX="$TARGET/shared"
+  else
+    CLAUDE_DIR="${PROJ_ROOT}/.claude"
+    CLAUDE_BACKUP="$CLAUDE_DIR/.skill-backups/$TS"
+    CLAUDE_GUARD_CMD="python3 .standards/shared/guard-command.py"
+    CLAUDE_MD="${PROJ_ROOT}/CLAUDE.md"
+    CLAUDE_CMD_PREFIX=".standards/shared"
+  fi
+  run mkdir -p "$CLAUDE_DIR/skills" "$CLAUDE_DIR/agents"
+  sync_suite_skills_dir "$TARGET/skills" "$CLAUDE_DIR/skills" "$CLAUDE_BACKUP"
+  for a in "${AGENTS[@]}"; do
+    [ -f "$TARGET/agents/$a.md" ] || continue
+    if [ -e "$CLAUDE_DIR/agents/$a.md" ]; then
+      run mkdir -p "$CLAUDE_BACKUP/agents"
+      run cp -- "$CLAUDE_DIR/agents/$a.md" "$CLAUDE_BACKUP/agents/$a.md"
+    fi
+    run cp -- "$TARGET/agents/$a.md" "$CLAUDE_DIR/agents/$a.md"
+  done
+  say "  synced ${#AGENTS[@]} agents into $CLAUDE_DIR/agents"
+  if [ "$MODE" = "user" ]; then
+    run mkdir -p "$CLAUDE_DIR/shared"
+    for f in "${SHARED_FILES[@]}"; do
+      [ -f "$TARGET/shared/$f" ] || continue
+      if [ -e "$CLAUDE_DIR/shared/$f" ]; then
+        run mkdir -p "$CLAUDE_BACKUP/shared"
+        run cp -- "$CLAUDE_DIR/shared/$f" "$CLAUDE_BACKUP/shared/$f"
+      fi
+      run cp -- "$TARGET/shared/$f" "$CLAUDE_DIR/shared/$f"
+    done
+    if [ ! -e "$CLAUDE_DIR/shared/$CONTEXT_FILE" ] && [ -f "$TARGET/shared/$CONTEXT_FILE" ]; then
+      run cp -- "$TARGET/shared/$CONTEXT_FILE" "$CLAUDE_DIR/shared/$CONTEXT_FILE"
+    fi
+    for ex in "${EXEC_SHARED[@]}"; do
+      [ "$DRY_RUN" = 1 ] || [ -f "$CLAUDE_DIR/shared/$ex" ] && run chmod +x "$CLAUDE_DIR/shared/$ex"
+    done
+    say "  synced shared scripts & standards into $CLAUDE_DIR/shared"
+  fi
+  merge_settings_json "$CLAUDE_DIR/settings.json" "$CLAUDE_GUARD_CMD" "$CLAUDE_BACKUP"
+  write_managed_markdown "$CLAUDE_MD" "$TARGET/shared/standards-digest.md" "$CLAUDE_CMD_PREFIX"
+fi
+
+# ----- Codex CLI target (user mode) -----
+if has_target codex && [ "$MODE" = "user" ]; then
+  say ""
+  say "Codex CLI ($CODEX_CFG_DIR):"
+  write_managed_markdown "$CODEX_CFG_DIR/AGENTS.md" "$TARGET/shared/standards-digest.md" "$TARGET/shared"
+fi
+
+# ----- OpenCode CLI target (user mode) -----
+if has_target opencode && [ "$MODE" = "user" ]; then
+  say ""
+  say "OpenCode ($OPENCODE_CFG_DIR):"
+  write_managed_markdown "$OPENCODE_CFG_DIR/AGENTS.md" "$TARGET/shared/standards-digest.md" "$TARGET/shared"
+  sync_suite_skills_dir "$TARGET/skills" "$OPENCODE_CFG_DIR/skills" "$OPENCODE_CFG_DIR/.skill-backups/$TS"
+fi
+
+# ----- Shared ~/.agents/skills directory (user mode) -----
+if has_target agents-dir && [ "$MODE" = "user" ]; then
+  say ""
+  say "Shared ~/.agents/skills ($AGENTS_HOME_DIR):"
+  sync_suite_skills_dir "$TARGET/skills" "$AGENTS_HOME_DIR/skills" "$AGENTS_HOME_DIR/.skill-backups/$TS"
+fi
+
+# ----- Cursor rules target (.cursor/rules/generic-standards.mdc) -----
+if has_target cursor; then
+  say ""
+  say "Cursor rules:"
+  if [ "$MODE" = "user" ]; then
+    CURSOR_RULE="${CURSOR_CFG_DIR}/rules/generic-standards.mdc"
+    CURSOR_CMD_PREFIX="$TARGET/shared"
+  else
+    CURSOR_RULE="${PROJ_ROOT}/.cursor/rules/generic-standards.mdc"
+    CURSOR_CMD_PREFIX=".standards/shared"
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    say "  [dry-run] write $CURSOR_RULE"
+  else
+    mkdir -p "$(dirname "$CURSOR_RULE")"
+    {
+      cat <<'FRONTMATTER'
+---
+description: GenericStandards engineering, Boil-the-Lake completeness, No-Cheat intent integrity, and hygiene rules
+alwaysApply: true
+---
+
+FRONTMATTER
+      cat "$TARGET/shared/standards-digest.md"
+      cat <<EOF
+
+### Suite Commands
+- Full validation gate: \`$CURSOR_CMD_PREFIX/run-gate.sh [--live tab|pane|auto]\`
+- Live visible runner: \`$CURSOR_CMD_PREFIX/live-runner.sh run --name <slug> -- <cmd>\`
+- Stack detection: \`$CURSOR_CMD_PREFIX/detect-stack.sh\`
+- Hygiene check: \`python3 $CURSOR_CMD_PREFIX/check-hygiene.py .\`
+EOF
+    } >"$CURSOR_RULE"
+    say "  wrote $CURSOR_RULE"
+  fi
+fi
+
 # ----- AGENTS.md managed block (general LLM / Codex / OpenCode / Antigravity / Local-LLM rules) -----
 if has_target agents-md; then
   if [ "$MODE" = "project" ]; then
@@ -525,60 +792,13 @@ if has_target agents-md; then
   fi
   say ""
   say "AGENTS.md (General LLM / Local-LLM / AGENTS.md-compatible harnesses):"
-  if [ "$DRY_RUN" = 1 ]; then
-    say "  [dry-run] update managed block in $AGENTS_MD"
-  elif command -v python3 >/dev/null 2>&1; then
-    python3 - "$AGENTS_MD" "$TARGET/shared/standards-digest.md" "$CMD_PREFIX" <<'PY'
-import sys
-from pathlib import Path
-
-agents_md = Path(sys.argv[1])
-digest_path = Path(sys.argv[2])
-cmd_prefix = sys.argv[3]
-begin = "<!-- BEGIN GENERIC-STANDARDS -->"
-end = "<!-- END GENERIC-STANDARDS -->"
-
-digest = digest_path.read_text(encoding="utf-8").strip()
-block = (
-    f"{begin}\n"
-    f"{digest}\n\n"
-    "### Suite Commands\n"
-    f"- Full validation gate: `{cmd_prefix}/run-gate.sh [--live tab|pane|auto]`\n"
-    f"- Live visible test/view runner (Herdr/tmux): `{cmd_prefix}/live-runner.sh run --name <slug> -- <cmd>`\n"
-    f"- Stack detection: `{cmd_prefix}/detect-stack.sh`\n"
-    f"- Hygiene check: `python3 {cmd_prefix}/check-hygiene.py .`\n"
-    f"{end}\n"
-)
-
-if agents_md.is_file():
-    existing = agents_md.read_text(encoding="utf-8")
-    if begin in existing and end in existing:
-        pre = existing.split(begin, 1)[0]
-        post = existing.split(end, 1)[1].lstrip("\n")
-        new_text = pre + block + ("\n" + post if post else "")
-    else:
-        sep = "\n\n" if existing and not existing.endswith("\n\n") else ""
-        new_text = existing.rstrip("\n") + sep + block if existing.strip() else block
-else:
-    new_text = block
-
-agents_md.write_text(new_text, encoding="utf-8")
-PY
-    say "  updated managed standards block in $AGENTS_MD"
-  else
-    {
-      printf '<!-- BEGIN GENERIC-STANDARDS -->\n'
-      cat "$TARGET/shared/standards-digest.md"
-      printf '\n<!-- END GENERIC-STANDARDS -->\n'
-    } >"$AGENTS_MD"
-    say "  wrote $AGENTS_MD"
-  fi
+  write_managed_markdown "$AGENTS_MD" "$TARGET/shared/standards-digest.md" "$CMD_PREFIX"
 fi
 
 say ""
 if [ "$DRY_RUN" = 1 ]; then
   say "Dry run complete — nothing was changed."
 else
-  say "✅ Installed. Backups (if any): $BACKUP"
+  say "✅ Installed ($RESOLVED_TARGETS). Backups (if any): $BACKUP"
   say "Restart your LLM harness or reload skills to pick up the new components."
 fi
