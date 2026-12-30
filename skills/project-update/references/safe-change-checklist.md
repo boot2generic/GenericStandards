@@ -13,11 +13,14 @@ non-destructive.
 - [ ] Functions are **small and decoupled**, one responsibility each.
 - [ ] Names are **descriptive, 2–3 words**, with **language-correct casing**.
 - [ ] Following the **project's existing conventions** over personal preference.
+- [ ] **Boil the lake, flag the ocean** — 100% of the requested task is complete (permanent solution, zero `TODO`/`FIXME`/`HACK` `RS105`, zero stubs `PS114`), while unrelated platform rewrites are flagged separately rather than bundled.
+- [ ] **No-cheat & intent integrity** — no hardcoded test outputs, no silently downgraded requirements, no blanket linter/type suppressions (`RS106`), no weakened gate configs, and no collateral breakage outside scope.
+- [ ] **All impacted callers and edge/error cases** verified via search (`Grep`) and handled.
 - [ ] **No unrelated edits** or drive-by refactors bundled into the change.
 - [ ] Existing **public interfaces preserved** (or the break is explicit and called out).
 
 ## Tests
-- [ ] New behavior is **covered by a test** asserting the acceptance criterion.
+- [ ] New behavior (happy path + edge/error paths) is **covered by real behavioral tests** asserting the acceptance criterion (no vacuous `assert True` / `pass` tests, `PS114`).
 - [ ] Existing tests are **untouched** — edited only for an intentional behavior change
       the user explicitly approved (see the Testing & regression policy).
 - [ ] `tests/` structure **mirrors** `src/`.

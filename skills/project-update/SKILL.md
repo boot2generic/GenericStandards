@@ -43,23 +43,37 @@ Find where this belongs in the existing code:
 - Search for the **analogous existing pattern** — a similar feature, module, endpoint, or
   command — and mirror its structure, naming, and wiring. Use Grep/Glob; read the
   neighbors. Do not invent a new pattern when the project already has one.
-- Identify the files you'll touch and the public interfaces involved. Note anything the
-  change might break.
+- Identify **every** caller, consumer, and public interface impacted across the codebase
+  so no dangling references or half-wired paths remain. Note anything the change might
+  break.
 
-## Phase 3 — Implement
+## Phase 3 — Implement (boil the lake, flag the ocean, zero cheating)
 
 - Make the change following the existing conventions and the shared **code style**:
   small functions with one clear responsibility, descriptive 2–3 word names, casing
   correct for the language.
-- Keep the change **minimal and decoupled** — easy to review and extend. No unrelated
-  edits, no opportunistic refactors mixed into a feature change.
+- **Boil the lake (100% completeness in scope):** Ship the permanent solution — never
+  workarounds or stubs. Handle edge cases, invalid inputs, and failure paths in full.
+  Leave zero dangling `TODO`/`FIXME`/`HACK` comments (`RS105`), zero blanket linter/type
+  suppressions (`RS106`), and zero unimplemented stubs (`PS114`). Never offer to "table
+  this for later" when completing it properly is within reach.
+- **Flag the ocean (no silent scope creep):** Complete every thread required by the
+  requested task, and flag any unrelated multi-module or platform rewrite as separate
+  scope instead of silently expanding the diff.
+- **No-cheat & intent integrity:** Honor the original product intent accurately. Never
+  hardcode test-input special cases, silently downgrade hard requirements into mocks,
+  weaken linter/type configs, or modify/break adjacent features outside scope just to
+  force a pass. Creative algorithms and cleaner internal design that faithfully fulfill
+  the user's intent are encouraged.
 - Don't break existing public interfaces unless that's the explicit intent; if you must,
   call it out.
 
 ## Phase 4 — Add tests for the new functionality
 
-- **Add new tests** that cover the new behavior and assert the acceptance criterion. A
-  feature without tests is not done unless the user explicitly says otherwise.
+- **Add real behavioral tests** covering both the happy path and edge/error cases implied
+  by the acceptance criterion — never vacuous `pass` or `assert True` placeholders
+  (`PS114`). A feature without tests is not done; never ask "would you like me to add
+  tests?" — write them as part of the delivery.
 - Mirror the `tests/` structure to `src/`.
 - **Do not modify or delete existing tests to make them pass.** Existing tests are the
   regression safety net (see the Testing & regression policy in

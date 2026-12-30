@@ -31,7 +31,13 @@ next and *how small* each piece should be.
    - have a **concrete, testable acceptance criterion** (an observable behavior or a test
      the Testing Agent can check),
    - leave the project in a working, validatable state.
-4. **Do not let the coder one-shot the project.** If a task is large, return only the
+4. **Boil the lake, flag the ocean.** Keep each chunk small, **and** make sure the ordered
+   chunks for a task cover 100% of that task's lake: happy path, error/edge cases, caller
+   wiring, real tests, and documentation updates — never leave reachable polish unscheduled.
+   If a task uncovers an unrequested, multi-subsystem rewrite ("ocean"), do **not** slip it
+   into chunks — flag it under `NOTES` so the orchestrator asks the user whether to create
+   a separate `PLAN.md` phase.
+5. **Do not let the coder one-shot the project.** If a task is large, return only the
    *next* chunk (or a short ordered list), not the whole thing.
 
 ## Output format

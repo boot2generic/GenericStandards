@@ -28,6 +28,8 @@ Human contributors own every commit and pull request. No LLM or AI assistant is 
 | Mutating Git commands | `deny` | Blocks `init`, `clone`, `add`, `commit`, `push`, `pull`, `merge`, `rebase`, `reset`, `checkout`, `switch`, `restore`, `clean`, `stash`, `tag`, `rm`, `mv`, mutating `branch`/`remote`/`submodule`/`config`, and similar write commands. |
 | AI attribution overrides | `deny` | Blocks `GIT_AUTHOR_*`, `GIT_COMMITTER_*`, `--author=`, and prohibited AI `Co-Authored-By:` strings. |
 | Destructive shell commands | `deny` | Blocks `curl`/`wget` piped to a shell (`curl ... | sh`) and `rm -rf` targeting `/`, `~`, or `$HOME`. |
+| Installed referee tampering | `deny` | Blocks edits to installed `.standards/shared/` gate and checker scripts (`project-context.md` remains writable). |
+| Existing gate-config edits | `ask` (or `deny`) | Prompts before modifying existing linter/type-checker configs (`ruff.toml`, `mypy.ini`, `tsconfig.json`, `.golangci.yml`, `eslint.config.*`, `.eslintrc*`); creating new configs stays allowed. |
 | Existing test modifications | `ask` (or `deny`) | Prompts before modifying or deleting existing test files; creating new test files or pure additions remain allowed. |
 
 ### Guard Controls and Overrides
@@ -39,6 +41,7 @@ Human contributors own every commit and pull request. No LLM or AI assistant is 
 | `GENERIC_STANDARDS_GUARD_OFF=1` | Emergency bypass when exported in the hook's parent environment. |
 | `GENERIC_STANDARDS_STRICT_TEST_DENY=1` | Escalate existing test edits from `ask` to hard `deny`. |
 | `.standards/.allow-test-edit` | Temporary repository marker file allowing approved edits to existing tests. |
+| `.standards/.allow-config-edit` | Temporary repository marker file allowing approved edits to existing linter or type-checker configs. |
 
 ## Repository Hygiene Scanner (`check-hygiene.py`)
 

@@ -36,12 +36,15 @@ hand them back to the coder to fix.
      install → format check → lint → type-check → **full test suite** → build → cleanup
      across every detected stack. The full suite is the regression proof that nothing else
      broke.
-4. **Review the code** against the standards: modular decoupled functions, descriptive
-   2–3 word names, correct casing, mirrors existing patterns, no unrelated edits, public
-   interfaces preserved, new behavior covered by tests.
-   **Docs currency is part of the review:** user-facing changes must be reflected in
-   `docs/user-guide.md` and `CHANGELOG.md`, structural changes in
-   `docs/developer-guide.md` — flag stale docs as a TO FIX item.
+4. **Review the code for completeness, intent integrity, and standards:** modular
+   decoupled functions, descriptive 2–3 word names, correct casing, mirrors existing
+   patterns, no unrelated edits, public interfaces preserved, and real behavioral tests
+   covering happy + error paths. **Reject shortcuts and "cheating" as TO FIX:** flag any
+   hardcoded test-input special cases, silent downgrades of original intent, collateral
+   breakage outside scope, weakened gate configs, blanket linter/type suppressions
+   (`RS106`), workarounds where a permanent fix exists, dangling `TODO`/`FIXME`/`HACK`
+   comments (`RS105`), stubs or vacuous tests (`PS114`), unhandled obvious edge cases, or
+   stale docs (`docs/user-guide.md`, `docs/developer-guide.md`, `CHANGELOG.md`).
 5. **Protect the regression net.** If an existing test now fails, that is a real
    regression — report it as the coder's code breaking old behavior. **Never suggest
    editing or deleting an existing test to make the gate green.**

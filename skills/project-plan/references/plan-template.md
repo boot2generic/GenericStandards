@@ -55,7 +55,9 @@ Goal: <what this phase delivers>
 - **Checkboxes** track completion: `- [ ]` pending, `- [x]` done. `project-update` ticks
   the box and appends to the progress log when a task passes validation.
 - **Acceptance criteria** should be observable — a passing test, a working command, a
-  visible behavior — not "looks good."
+  visible behavior — not "looks good." Include edge-case handling and doc updates in task
+  acceptance criteria so execution ships finished increments, never stubs or deferred
+  polish.
 - **Size** is relative effort (S/M/L), not a time estimate.
 - Keep dependencies explicit so the build order is unambiguous.
 - **Each feature task's acceptance is a test** that runs through `project-maintain`; the

@@ -98,18 +98,24 @@ Work through `PLAN.md` in dependency order. For each unit of work:
    **one-line** progress-log entry (keep it terse — it's re-read each chunk). Update
    `project-context.md` if the chunk established a new convention or key location.
 5. **UX pass at milestone boundaries.** When a milestone's chunks are all built and green,
-   dispatch `user-agent` to exercise the result and report UX issues. Triage: real problems
-   become new chunks (back through tasking → coder → testing); minor polish is logged for
-   the user to decide on. The full regression gate runs once at milestone close.
+   dispatch `user-agent` to exercise the result and report UX issues. **Fix reachable
+   friction immediately:** route blocking, annoying, and actionable polish issues (unclear
+   errors, missing help flags, awkward defaults, doc mismatches) straight through tasking
+   → coder → testing instead of handing rough edges back to the user. Escalate only
+   genuine product or scope trade-offs. The full regression gate runs once at milestone
+   close.
 6. **Security stage at milestone boundaries (and before final wrap-up).** Dispatch
    `adversary-agent` to red-team the project's own app — it tries to misuse/abuse it to
    cause harm and reports security findings by severity. Then **remediate through the
    normal team flow**:
-   - Hand the findings to `tasking-agent`, which turns each into a concrete **fix chunk**
-     (a solution that closes the gap while preserving intended functionality).
+   - Hand every actionable finding (critical, high, and reachable medium/low hardening
+     gaps) to `tasking-agent`, which turns each into a concrete **fix chunk** (a permanent
+     solution that closes the gap while preserving intended functionality — never a
+     workaround).
    - `coder-agent` implements the fix; `testing-agent` validates it **both ways** — the
-     gap is closed *and* existing functionality still passes the regression gate. Add a
-     test that locks the fix in where feasible.
+     gap is closed *and* existing functionality still passes the regression gate (including
+     `RS105` zero dangling TODOs and `PS114` zero stubs/vacuous tests). Add a test that
+     locks the fix in where feasible.
    - Re-dispatch `adversary-agent` on the patched area to **confirm the gap is actually
      closed** and didn't move elsewhere. Treat critical/high findings as blocking.
 
@@ -127,9 +133,15 @@ Repeat until the plan (or the agreed checkpoint segment) is complete.
 ## Step 4 — Wrap up
 
 Before declaring the build done, run a **final whole-app security pass** with
-`adversary-agent` and remediate any critical/high findings through the tasking → coder →
-testing flow above. Then report: tasks completed, overall gate status, the user-agent's UX
-read, and the **security posture** (findings and what was closed). If the user now
+`adversary-agent` and remediate any critical/high (and reachable medium/low) findings
+through the tasking → coder → testing flow above. Confirm **boil-the-lake completeness
+and intent integrity**: zero dangling `TODO`/`FIXME` markers (`RS105`), zero blanket
+linter/type suppressions (`RS106`), zero stub functions or vacuous tests (`PS114`), zero
+unapproved collateral breakage outside `PLAN.md` scope, and fully synchronized
+docs/`CHANGELOG.md`. If any unrelated platform rewrite ("ocean") surfaced during the
+build, flag it explicitly as separate future scope rather than pursuing it silently. Then
+report: tasks completed, overall gate status, the user-agent's UX read, and the **security
+posture** (findings and what was closed). If the user now
 considers the project in a good working state, suggest establishing the **regression
 suite** (per the Testing & regression policy) so future updates stay compatible. Then
 individual later changes go through `project-update`, and ongoing health checks through

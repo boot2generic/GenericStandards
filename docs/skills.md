@@ -67,6 +67,7 @@ Every user-facing skill ends with a fixed, scannable four-part summary block. Th
 ## Shared Rules Across All Skills
 
 - Read `shared/standards-digest.md` before starting any task. Read `shared/project-standards.md` when detailed rules are required.
+- Follow the [Completeness Mandate](completeness-mandate.md): resolve ambiguity upfront in `project-plan`, then ship complete, permanent, tested, and documented solutions with zero stubs (`RS105`, `PS114`).
 - Run `shared/detect-stack.sh` to discover stack commands; do not guess tool invocations.
 - Validate code changes exclusively through `project-maintain` and `shared/run-gate.sh`.
 - Never execute mutating Git commands or write AI attribution trailers from any skill.

@@ -42,6 +42,9 @@ natural follow-ups they raise. Work through these areas, in roughly this order:
    architecture leanings, things to avoid, deadlines, performance/security needs,
    dependencies on other systems or people. Also pin down **non-goals** (what's
    explicitly out of scope).
+4. **Edge cases, ergonomics, and deliverables upfront.** Resolve error handling, failure
+   recovery, CLI/UI ergonomics, test expectations, and documentation deliverables now so
+   the user does not have to keep prompting once building begins.
 
 Keep it a dialogue: reflect back what you heard, surface ambiguities, and dig into
 anything vague before it becomes a shaky assumption in the plan. Do not guess these — a
@@ -71,7 +74,13 @@ Break the goal down into a hierarchy:
   - a rough **size** (S / M / L) — not time estimates, just relative effort.
 
 Keep tasks small enough to implement-and-validate in one `project-update` pass. Split
-anything that touches many areas at once.
+anything that touches many areas at once. **Boil lakes, flag oceans:**
+- Plan **complete increments** for every in-scope task ("lakes") — acceptance criteria must
+  cover real behavior, error/edge handling, tests, and matching docs rather than deferring
+  reachable work to an unscheduled "future polish" bucket.
+- Separate out-of-scope platform rewrites or unrelated multi-system changes ("oceans") into
+  **Non-goals** or explicit future phases requiring user sign-off so execution never suffers
+  silent scope creep.
 
 **Build testing into the plan:**
 

@@ -2,6 +2,17 @@
 
 Shared engineering conventions for the `project-*` skill suite. Every skill reads these defaults before acting so behavior remains consistent across all stacks and LLM harnesses.
 
+## Completeness, Scope, and Intent Integrity (Boil the Lake, Flag the Ocean)
+
+The marginal cost of completeness is near zero with AI. Deliver finished, accurate work for the task in front of you while preventing scope creep and specification gaming.
+
+- **Plan once upfront (`project-plan`):** Resolve problem scope, architecture, edge cases, failure paths, tests, and documentation during discovery so execution proceeds without repeated user prompting. Never plan stubs or defer reachable in-scope work to unscheduled "future polish".
+- **Boil the lake:** Deliver 100% completeness on the bounded task in front of you — search before building, ship permanent root-cause fixes (never workarounds), handle edge and error paths, update impacted callers, add behavioral tests, update docs/`CHANGELOG.md`, and pass `run-gate.sh`. Never offer to "table this for later" or cite time, fatigue, or complexity to stop short.
+- **Flag the ocean (scope-creep guard):** Never silently pursue an unrequested, multi-subsystem platform rewrite outside the task boundary. Flag oceans explicitly as separate scope or future `PLAN.md` phases for user sign-off.
+- **No-cheat & intent integrity (app development):** Honor the original product intent accurately. Never hardcode responses for test inputs, silently downgrade hard requirements into mocks/approximations, modify or break adjacent features outside scope, weaken linter/type-checker configs, tamper with `.standards/shared/` referee scripts, or drop blanket linter/type suppressions (`RS106`). Creative engineering (better algorithms, cleaner design, sharper UX) that faithfully fulfills product intent is encouraged.
+- **Vulnerability & security research distinction:** In red-teaming, exploit/PoC reproduction, and security audits (`project-research`, `project-audit`, `adversary-agent`), subverting target assumptions locally against the project's own target or inside `research/<topic>/` is the goal. Report evidence honestly (clearly distinguishing observed PoCs from theoretical risks) and keep exploratory code isolated in `research/<topic>/artifacts/`.
+- **Mechanical enforcement:** `check-repo-standards.py` blocks dangling `TODO`/`FIXME`/`HACK`/`XXX` comments (`RS105`) and blanket linter/type suppressions (`RS106`); `check-python-standards.py` blocks stub functions and vacuous tests (`PS114`); `guard-command.py` blocks `.standards/shared/` referee tampering and gates edits to existing tests and linter configs.
+
 ## Directory Layout
 
 `project-setup` creates this language-agnostic layout. Defer to language idioms when they conflict (for example, root Go packages or JS `lib/`).
@@ -32,9 +43,9 @@ Keep `README.md` short: one-paragraph summary, quickstart commands, build artifa
 - **File naming:** Use `kebab-case` for directories and files unless the language requires another style (Python `snake_case`, lowercase Go packages). Mirror `tests/` paths to `src/`.
 - **Match existing repositories:** Mirror established codebase conventions instead of reformatting unrelated code.
 
-## Python Standards (`PS100`–`PS113`)
+## Python Standards (`PS100`–`PS114`)
 
-`check-python-standards.py` enforces these rules alongside `ruff` (`PLR2004`, `D`, `ERA`). `PS104`–`PS113` are skipped under `tests/`, and `research/` is exempt.
+`check-python-standards.py` enforces these rules alongside `ruff` (`PLR2004`, `D`, `ERA`). `PS104`–`PS113` are skipped under `tests/`, `PS114` checks both production stubs and vacuous tests, and `research/` is exempt.
 
 | Code | Rule |
 |---|---|
@@ -52,6 +63,7 @@ Keep `README.md` short: one-paragraph summary, quickstart commands, build artifa
 | `PS111` | Keep functions to 60 lines or fewer. |
 | `PS112` | Pass argv arrays (`shell=False`) and explicit `timeout=` to `subprocess` calls. |
 | `PS113` | Avoid unsafe deserialization and temp APIs (`pickle.load/loads`, `tempfile.mktemp`, `yaml.load` without `SafeLoader`). |
+| `PS114` | Ban unimplemented stub functions (`pass`, `...`, `raise NotImplementedError` outside `@abstractmethod`/`@overload`/`Protocol`/`# noop`) and vacuous tests (`pass`, `...`, `assert True`). |
 
 ## Documentation, STE, and Comments
 
@@ -61,17 +73,19 @@ Keep `README.md` short: one-paragraph summary, quickstart commands, build artifa
 - **Comments and TODOs:** Explain *why*, never restate *what*. Delete commented-out code (ruff `ERA`). Track pending work in `PLAN.md`, not unreferenced source TODOs.
 - **Keep docs synchronized:** Update `docs/user-guide.md` and root `CHANGELOG.md` (Keep a Changelog format under `[Unreleased]`, linked from `README.md`, checked by `RS104`) for user-visible changes. Update `docs/developer-guide.md` for structural changes.
 
-## Research and Build Artifacts (`RS101`–`RS104`)
+## Research, Completeness, and Build Artifacts (`RS101`–`RS106`)
 
 - **Versioned build outputs (`RS101`):** Place built artifacts in `build/` with the manifest version in every filename (`build/<name>-<version>`). Never leave unversioned artifacts in `build/`.
 - **Clean caches:** Remove `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `.coverage`, `node_modules/.cache`, and scratch build directories after runs.
 - **Isolated research (`RS102`–`RS103`):** Place spikes under `research/<topic-slug>/` with mandatory `findings.md` (`Question`, `Method`, `Results`, `Recommendation`) and supporting `artifacts/`. Research code is gate-exempt and must never be imported by `src/`, `cmd/`, `internal/`, or `lib/`.
+- **No deferred-work markers (`RS105`):** Do not leave dangling `# TODO`, `// FIXME`, `/* HACK */`, or `XXX` comments in production source; finish the fix or track planned tasks in `PLAN.md`.
+- **No blanket suppressions (`RS106`):** Do not disable linters or type-checkers wholesale (`# ruff: noqa`, bare `# noqa`, bare `# type: ignore`, `@ts-ignore`, `@ts-nocheck`, `/* eslint-disable */`, `#![allow(warnings)]`) in production source.
 
 ## Validation Gate and Live Execution
 
 Run `.standards/shared/run-gate.sh` to validate every detected stack (including polyglot subdirectories) discovered by `.standards/shared/detect-stack.sh`.
 
-1. **Sequence:** `hygiene` (`HG101`–`HG104`) -> `repo-std` (`RS101`–`RS104`) -> `install` -> `format` (non-mutating check) -> `lint` -> `type-check` -> `test` -> `build` -> `cleanup`.
+1. **Sequence:** `hygiene` (`HG101`–`HG104`) -> `repo-std` (`RS101`–`RS106`) -> `install` -> `format` (non-mutating check) -> `lint` -> `type-check` -> `test` -> `build` -> `cleanup`.
 2. **Pass criteria:** Overall status is **PASS** only when every applicable step across every detected stack exits `0`. Cleanup preserves `build/` and never fails the gate.
 3. **Missing tools:** A missing tool reports `unavailable` (warning, not failure), unless the user explicitly requested that exact check.
 4. **Live visible execution:** When a display is attached, run gates, CLIs, TUIs, and walkthroughs via `.standards/shared/live-runner.sh` (`run` for finite commands; `start`/`keys`/`wait-for`/`snapshot`/`stop` for interactive sessions; or `run-gate.sh --live auto`) without stealing focus.

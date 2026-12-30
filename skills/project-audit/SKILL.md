@@ -56,7 +56,9 @@ Inspect the actual code (not just docs) across every applicable vector:
 - Every finding **must** cite exact `file:line`, a concrete abuse/failure scenario,
   impact, classification (`Security` | `Theater` | `Architecture` | `Bug` | `Hygiene/PII`),
   severity (`CRITICAL` | `HIGH` | `MEDIUM` | `LOW`), and a non-breaking remediation.
-- Do not pad the report with speculative findings you cannot tie to actual code.
+- **Creative adversarial analysis with strict honesty:** Think creatively like an attacker
+  to subvert naive assumptions and uncover real bypasses, while never padding the report
+  with fabricated PoCs or speculative findings you cannot tie to actual code.
 - Never run mutating git commands and never attack external/third-party hosts.
 
 ## Output contract (mandatory final block)

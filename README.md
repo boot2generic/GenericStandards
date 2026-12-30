@@ -37,6 +37,7 @@ Run `install.sh` from this repository to install the suite into a project or use
 | Document | Scope |
 |---|---|
 | [docs/installation.md](docs/installation.md) | Project and user installs, target flags, backups, privacy mode, and `settings.json` merging |
+| [docs/completeness-mandate.md](docs/completeness-mandate.md) | "Boil the lake, flag the ocean", No-Cheat intent integrity, and `RS105`/`RS106`/`PS114` enforcement |
 | [docs/skills.md](docs/skills.md) | All 11 lifecycle skills, execution order, and mandatory Output Contracts |
 | [docs/agents-and-gate.md](docs/agents-and-gate.md) | 5 subagent roles, `detect-stack.sh`, 9-stage `run-gate.sh`, and `HG`/`PS`/`RS` rule codes |
 | [docs/live-verification.md](docs/live-verification.md) | Visible PTY execution with `live-runner.sh` across Herdr, tmux, and headless fallback |
@@ -46,6 +47,8 @@ Run `install.sh` from this repository to install the suite into a project or use
 
 ## Core Rules Summary
 
+- **Boil the lake, flag the ocean:** Align upfront in `project-plan`, deliver 100% of the bounded task permanently (`RS105`, `PS114`), and flag unrelated platform rewrites as separate scope.
+- **No-cheat & intent integrity:** Honor original product intent without gaming tests, weakening gate configs, or adding blanket suppressions (`RS106`); security research remains free to break target assumptions locally.
 - **Single validation path:** Run `shared/run-gate.sh` to execute hygiene, repository standards, and every stack check identically across all agents.
 - **Deterministic stack detection:** Run `shared/detect-stack.sh` instead of guessing project build or test commands.
 - **Protected regression suite:** Add tests for new features. Never edit or delete existing tests without explicit user approval.

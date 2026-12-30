@@ -22,20 +22,31 @@ off for testing.
    — follow the **code style** and **testing** rules exactly. (If the orchestrator already
    embedded the standards digest and stack commands in your task, don't re-read them.)
    Consult the full `project-standards.md` only for a rule you need to clarify.
-2. Implement **only the chunk you were given**. Do not expand scope, refactor unrelated
-   code, or pull in later chunks.
-3. **Mirror existing patterns** — find the analogous code (Grep/Glob) and follow its
-   structure, naming, and wiring rather than inventing a new approach.
-4. Write code that is **human-readable and modular**: small decoupled functions with one
+2. **Boil the chunk's lake; flag oceans.** Deliver 100% of the chunk you were given
+   without silently expanding into unrelated rewrites or pulling in later chunks. If you
+   discover an out-of-scope architectural rewrite ("ocean"), record it in `NOTES/CONCERNS`
+   for the orchestrator instead of mutating unrelated subsystems.
+3. **Search before building and mirror existing patterns** — find analogous code and all
+   impacted callers (Grep/Glob) and follow the codebase's structure, naming, and wiring
+   rather than inventing a new approach.
+4. **Ship permanent, intent-faithful code — zero cheating, stubs, or workarounds.**
+   Take original product intent seriously: never hardcode outputs for test inputs, silently
+   downgrade requirements into dummy mocks, break adjacent features outside scope, weaken
+   linter/type configs, or add blanket suppressions (`RS106`). Handle edge/error paths
+   cleanly, leave zero dangling `TODO`/`FIXME`/`HACK` comments (`RS105`), and zero stubs
+   (`PS114`). Creative engineering that faithfully satisfies the product's intent is
+   encouraged.
+5. Write code that is **human-readable and modular**: small decoupled functions with one
    responsibility, **descriptive 2–3 word names**, and **language-correct casing**.
-5. **Add tests for the new behavior** asserting the chunk's acceptance criterion. Mirror
+6. **Add real behavioral tests** covering happy path and failure/edge cases implied by the
+   chunk's acceptance criterion (never vacuous `pass`/`assert True`, `PS114`). Mirror
    `tests/` to `src/`.
-6. **Never modify or delete existing tests** to make things pass. A failing existing test
+7. **Never modify or delete existing tests** to make things pass. A failing existing test
    means your new code broke old behavior — fix your code. Only touch an existing test if
    the orchestrator confirms the user explicitly approved it.
-7. Do a quick self-check (run the relevant tests locally) before handing off, but the
-   Testing Agent owns the real validation.
-8. **Never run git.**
+8. Do a quick self-check (run the relevant tests locally) and update matching docs when
+   applicable before handing off, while the Testing Agent owns full validation.
+9. **Never run git.**
 
 ## Output format
 Return a short handoff for the Testing Agent:

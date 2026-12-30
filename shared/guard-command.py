@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Multi-harness PreToolUse guard hook for general LLM coding agents.
 
-Mechanically enforces two core GenericStandards rules before tool execution:
+Mechanically enforces three core GenericStandards rules before tool execution:
   1. Never run mutating git commands, AI attribution overrides, or destructive
      shell footguns (rm -rf /, curl|sh).
   2. Never modify or delete existing test assertions without explicit user
      approval (creating new test files or purely appending tests is allowed).
+  3. No-Cheat referee protection: never tamper with installed `.standards/shared/`
+     gate scripts, and require explicit user approval before weakening existing
+     linter or type-checker configuration files.
 
 Auto-detects harness payload format on stdin:
   - Antigravity / toolCall JSON (`toolCall` key): writes strict protojson
@@ -63,6 +66,23 @@ RM_ROOT_RE = re.compile(
 
 SEGMENT_SPLIT_RE = re.compile(r"(?:&&|\|\||[;\n|]|`|\$\()")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+GATE_CONFIG_FILES = {
+    "ruff.toml", ".ruff.toml", "mypy.ini", ".mypy.ini", ".flake8",
+    ".golangci.yml", ".golangci.yaml", "tsconfig.json",
+    "eslint.config.js", "eslint.config.mjs", "eslint.config.ts",
+    ".eslintrc", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs",
+    ".eslintrc.yml",
+}
+
+
+def is_installed_referee(target: Path) -> bool:
+    """Return True if path targets an installed .standards/shared/ gate script."""
+    parts = target.parts
+    return any(
+        parts[i:i + 2] == (".standards", "shared")
+        for i in range(len(parts) - 1)
+    )
 
 
 def parse_git_reason(tokens: list[str]) -> str | None:
@@ -169,12 +189,32 @@ def is_pure_addition(tool: str, args: dict) -> bool:
 
 
 def check_file_edit(tool: str, args: dict, cwd: str) -> tuple[str, str]:
-    """Protect existing test files from silent modification or overwrite."""
+    """Protect existing test files, installed gate referees, and linter configs."""
     raw_path = args.get("Path") or args.get("file_path") or ""
     if not raw_path:
         return ("allow", "")
     p = Path(raw_path)
     target = p.resolve() if p.is_absolute() else (Path(cwd) / p).resolve()
+
+    if is_installed_referee(target) and target.name != "project-context.md":
+        return (
+            "deny",
+            f"Modifying installed GenericStandards referee '{raw_path}' is blocked "
+            "by the No-Cheat policy (fix production code instead of altering the gate).",
+        )
+
+    decision = "deny" if os.environ.get("GENERIC_STANDARDS_STRICT_TEST_DENY") == "1" else "ask"
+
+    if target.name in GATE_CONFIG_FILES and target.is_file():
+        if not (Path(cwd) / ".standards" / ".allow-config-edit").exists():
+            return (
+                decision,
+                f"Modifying existing quality-gate configuration '{raw_path}' — "
+                "GenericStandards No-Cheat policy requires fixing production code "
+                "rather than weakening linter or type-checker rules without explicit "
+                "user approval.",
+            )
+
     if not is_test_file(target) or not target.is_file():
         return ("allow", "")
     if (Path(cwd) / ".standards" / ".allow-test-edit").exists():
@@ -182,7 +222,6 @@ def check_file_edit(tool: str, args: dict, cwd: str) -> tuple[str, str]:
     if is_pure_addition(tool, args):
         return ("allow", "")
 
-    decision = "deny" if os.environ.get("GENERIC_STANDARDS_STRICT_TEST_DENY") == "1" else "ask"
     reason = (
         f"Modifying existing test file '{raw_path}' — GenericStandards regression policy "
         "requires fixing production code first and getting explicit user approval before "

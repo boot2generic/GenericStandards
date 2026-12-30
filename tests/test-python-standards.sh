@@ -440,6 +440,71 @@ if __name__ == "__main__":
 EOF
 expect "sentinels and __main__ guard allowed" "$d" 0 "0 violations"
 
+# --- PS114: production stubs flagged; abstract/overload/Protocol/# noop allowed ---
+d="$(fixture ps114bad)"; mkdir -p "$d/src/app" "$d/tests"
+cat >"$d/src/app/stubs.py" <<'EOF'
+def stub_pass() -> None:
+    pass
+
+
+def stub_ellipsis() -> None:
+    ...
+
+
+def stub_not_impl() -> None:
+    raise NotImplementedError("later")
+EOF
+cat >"$d/tests/test_stubs.py" <<'EOF'
+def test_empty() -> None:
+    pass
+
+
+def test_fake() -> None:
+    assert True
+EOF
+expect "PS114 catches production stubs and vacuous tests" "$d" 1 \
+  "PS114 stub function 'stub_pass'" \
+  "PS114 stub function 'stub_ellipsis'" \
+  "PS114 stub function 'stub_not_impl'" \
+  "PS114 vacuous test 'test_empty'" \
+  "PS114 vacuous 'assert True' in 'test_fake'"
+
+d="$(fixture ps114ok)"; mkdir -p "$d/src/app" "$d/tests"
+cat >"$d/src/app/contracts.py" <<'EOF'
+from abc import ABC, abstractmethod
+from typing import Protocol, overload
+
+
+@overload
+def parse(value: int) -> int: ...
+@overload
+def parse(value: str) -> str: ...
+def parse(value):
+    return value
+
+
+class Reader(Protocol):
+    def read(self) -> bytes: ...
+EOF
+cat >"$d/src/app/base_hook.py" <<'EOF'
+from abc import ABC, abstractmethod
+
+
+class BaseHook(ABC):
+    @abstractmethod
+    def run(self) -> int:
+        raise NotImplementedError
+
+    def on_close(self) -> None:
+        pass  # noop
+EOF
+cat >"$d/tests/test_contracts.py" <<'EOF'
+def test_parse_real() -> None:
+    result = 2 + 2
+    assert result == 4
+EOF
+expect "PS114 allows @abstractmethod, @overload, Protocol, # noop, and real tests" "$d" 0 "0 violations"
+
 echo
 echo "python-standards: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

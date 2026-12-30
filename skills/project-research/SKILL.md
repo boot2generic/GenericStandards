@@ -25,8 +25,11 @@ spike while keeping production `src/` clean and making every finding reproducibl
    ├── findings.md      # mandatory structured report
    └── artifacts/       # scripts, sample inputs, traces, raw benchmark logs
    ```
-3. **Evidence over opinions:** Capture concrete numbers, timings, versions, or exact
-   protocol/binary observations in `artifacts/` and summarize them in `findings.md`.
+3. **Evidence over opinions (scientific honesty):** Capture concrete numbers, timings,
+   versions, or exact protocol/binary observations in `artifacts/` and summarize them in
+   `findings.md`. In security or vulnerability research, creative assumption-breaking and
+   adversarial PoCs against the local target are encouraged — always separate **observed**
+   results from **theoretical** hypotheses and never fabricate evidence.
 
 ## Procedure
 

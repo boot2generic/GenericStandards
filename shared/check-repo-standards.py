@@ -9,6 +9,8 @@ Codes:
          Question / Method / Results / Recommendation sections
   RS103  production code under src/ (or cmd/internal/lib) imports research/
   RS104  CHANGELOG.md missing [Unreleased]/version heading or unlinked from README.md
+  RS105  dangling TODO/FIXME/HACK/XXX comment in production source
+  RS106  blanket linter or type-checker suppression cheat in production source
 
 Stdlib only; runs on Python 3.8+. Exits 0 when clean, 1 on violations.
 """
@@ -20,12 +22,24 @@ from pathlib import Path
 
 REQUIRED_RESEARCH_SECTIONS = ("question", "method", "results", "recommendation")
 SRC_ROOTS = ("src", "cmd", "internal", "lib")
+DEFERRED_SRC_ROOTS = ("src", "cmd", "internal", "lib", "pkg", "scripts")
 CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".go", ".rs"}
+DEFERRED_CODE_SUFFIXES = CODE_SUFFIXES | {".sh", ".bash", ".c", ".cc", ".cpp", ".h", ".hpp"}
 SEMVER_TOKEN_RE = re.compile(r"(?:^|[-_.v])(\d+\.\d+(?:\.\d+)?)")
 RESEARCH_IMPORT_RE = re.compile(
     r"(?:^\s*(?:from|import)\s+research\b|['\"](?:\.\./)+research/)",
     re.MULTILINE,
 )
+DEFERRED_MARKER_RE = re.compile(r"(?:#|//|/\*+)\s*(TODO|FIXME|HACK|XXX)\b")
+BLANKET_SUPPRESS_PATTERNS = (
+    ("file-wide Python linter/type disable", re.compile(r"#\s*(?:ruff:\s*noqa|flake8:\s*noqa|mypy:\s*ignore-errors)\b", re.IGNORECASE)),
+    ("bare '# noqa' without rule code", re.compile(r"#\s*noqa\b(?!\s*:)", re.IGNORECASE)),
+    ("bare '# type: ignore' without error code", re.compile(r"#\s*type:\s*ignore\b(?!\s*\[)", re.IGNORECASE)),
+    ("TypeScript '@ts-ignore'/'@ts-nocheck'", re.compile(r"(?://|/\*+)\s*@ts-(?:ignore|nocheck)\b")),
+    ("blanket '/* eslint-disable */'", re.compile(r"/\*+\s*eslint-disable\s*\*/")),
+    ("crate/module-wide '#![allow(warnings)]'", re.compile(r"#!\[\s*allow\(\s*warnings\s*\)\s*\]")),
+)
+IGNORE_MARKER = "repo-std: ignore"
 
 
 def detect_declared_version(root: Path) -> str | None:
@@ -161,6 +175,58 @@ def check_changelog(root: Path, violations: list[str]) -> None:
             )
 
 
+def check_deferred_work_markers(root: Path, violations: list[str]) -> None:
+    """RS105: forbid dangling TODO/FIXME/HACK/XXX comments in production source."""
+    for folder in DEFERRED_SRC_ROOTS:
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix not in DEFERRED_CODE_SUFFIXES:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            rel = path.relative_to(root)
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if IGNORE_MARKER in line:
+                    continue
+                match = DEFERRED_MARKER_RE.search(line)
+                if match:
+                    tag = match.group(1)
+                    violations.append(
+                        f"{rel}:{lineno}: RS105 dangling {tag} comment in production "
+                        "code — finish the permanent fix or track planned work in PLAN.md"
+                    )
+
+
+def check_blanket_suppressions(root: Path, violations: list[str]) -> None:
+    """RS106: forbid blanket linter/type-checker suppression cheats in production code."""
+    for folder in DEFERRED_SRC_ROOTS:
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix not in DEFERRED_CODE_SUFFIXES:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            rel = path.relative_to(root)
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if IGNORE_MARKER in line:
+                    continue
+                for label, pattern in BLANKET_SUPPRESS_PATTERNS:
+                    if pattern.search(line):
+                        violations.append(
+                            f"{rel}:{lineno}: RS106 {label} in production code — "
+                            "fix the root issue or use a scoped rule code"
+                        )
+                        break
+
+
 def main() -> int:
     """Run all repository standards checks and return exit status."""
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
@@ -173,6 +239,8 @@ def main() -> int:
     check_research_folders(root, violations)
     check_research_imports(root, violations)
     check_changelog(root, violations)
+    check_deferred_work_markers(root, violations)
+    check_blanket_suppressions(root, violations)
 
     for line in violations:
         print(line)

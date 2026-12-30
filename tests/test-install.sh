@@ -207,6 +207,16 @@ else
   echo "$BADATTR"
 fi
 
+# --- Completeness Mandate propagated to AGENTS.md and Antigravity plugin rules ---
+if grep -q "Completeness mandate" "$PROJ/AGENTS.md" \
+   && grep -q "RS105" "$PROJ/AGENTS.md" \
+   && grep -q "PS114" "$PROJ/AGENTS.md" \
+   && grep -q "Completeness mandate" "$AGY_PLUGIN/rules/AGENTS.md"; then
+  ok "Completeness Mandate (RS105/PS114) propagated to project AGENTS.md and Antigravity rules"
+else
+  fail "Completeness Mandate missing from installed AGENTS.md or Antigravity rules"
+fi
+
 echo
 echo "install: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

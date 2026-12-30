@@ -47,10 +47,10 @@ The script emits blank-line-separated blocks with 9 deterministic keys: `STACK`,
 ### 9-Stage Gate Sequence
 
 1. **hygiene** — Run `check-hygiene.py .` across the repository (`HG101`–`HG104`).
-2. **repo-std** — Run `check-repo-standards.py .` across repository artifacts (`RS101`–`RS104`).
+2. **repo-std** — Run `check-repo-standards.py .` across repository artifacts (`RS101`–`RS106`).
 3. **install** — Install dependencies for each detected stack (skipped with `--fast` or `--skip-install`).
 4. **format** — Run non-mutating format check (or `FORMAT_FIX` with `--fix-format`).
-5. **lint** — Run stack linters (for Python, includes `check-python-standards.py` `PS100`–`PS113` and `ruff`).
+5. **lint** — Run stack linters (for Python, includes `check-python-standards.py` `PS100`–`PS114` and `ruff`).
 6. **type-check** — Run static type checking (`mypy`, `tsc`, etc.).
 7. **test** — Run the full automated test suite (never a partial subset).
 8. **build** — Build versioned deliverables into `build/` (skipped with `--fast`).
@@ -77,6 +77,8 @@ The gate exits `0` (`OVERALL: PASS`) only when every applicable step across ever
 | `RS102` | Every `research/<topic>/` folder must have `findings.md` with `Question`, `Method`, `Results`, and `Recommendation`. |
 | `RS103` | Production source under `src/`, `cmd/`, `internal/`, or `lib/` must not import `research/`. |
 | `RS104` | `CHANGELOG.md` must have an `[Unreleased]` or version heading and be linked from `README.md`. |
+| `RS105` | Forbid dangling `TODO`, `FIXME`, `HACK`, or `XXX` comments in production source (`src/`, `cmd/`, `internal/`, `lib/`, `pkg/`, `scripts/`). |
+| `RS106` | Forbid blanket linter or type-checker suppressions (`# ruff: noqa`, bare `# noqa`, bare `# type: ignore`, `@ts-ignore`, `@ts-nocheck`, `/* eslint-disable */`, `#![allow(warnings)]`) in production source. |
 
 ### Python AST Standards (`check-python-standards.py`)
 
@@ -96,3 +98,4 @@ The gate exits `0` (`OVERALL: PASS`) only when every applicable step across ever
 | `PS111` | Keep functions to 60 lines or fewer. |
 | `PS112` | Use `shell=False` and an explicit `timeout=` on `subprocess` calls. |
 | `PS113` | Avoid unsafe APIs (`pickle.load/loads`, `tempfile.mktemp`, `yaml.load` without `SafeLoader`). |
+| `PS114` | Ban unimplemented stub functions (`pass`, `...`, `raise NotImplementedError` outside `@abstractmethod`/`@overload`/`Protocol`/`# noop`) and vacuous tests (`pass`, `...`, `assert True`). |

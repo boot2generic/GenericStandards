@@ -42,18 +42,22 @@ needed to falsify or confirm the top candidate:
 - **2-attempt rule:** If two targeted fix attempts do not resolve the reproduced failure,
   **stop** and present the evidence + remaining hypotheses to the user instead of thrashing.
 
-## Phase 3 — Minimal Root-Cause Fix
+## Phase 3 — Permanent Root-Cause Fix & Sibling Sweep
 
-- Fix the underlying defect, not the symptom — **never** swallow exceptions (`except: pass`),
-  add blind `sleep` hacks, or relax existing test assertions.
-- Keep the diff tightly scoped to the root cause; no unrelated refactors.
-- Follow the project's existing conventions and code style (`standards-digest.md`).
+- Fix the underlying defect permanently, never the symptom — **never** swallow exceptions
+  (`except: pass`), add blind `sleep`/retry hacks, ship a temporary workaround when the
+  real fix exists, or relax existing test assertions.
+- **Sibling defect sweep:** Once the root cause is proven, `Grep` the repository for the
+  exact same bug pattern in sibling modules/call sites and fix + test them in the same
+  pass so the user does not hit the twin bug next.
+- Keep the diff tightly focused on the root cause and its siblings; follow the project's
+  existing conventions and code style (`standards-digest.md`).
 
 ## Phase 4 — Lock In Regression Proof & Run Full Gate
 
-- Add a **new regression test** in `tests/` that reproduces the exact bug (must fail
-  without your fix and pass with it). Never edit or delete existing tests without
-  explicit user approval.
+- Add a **new behavioral regression test** in `tests/` that reproduces the exact bug (must
+  fail without your fix and pass with it; never vacuous `assert True`, `PS114`). Never edit
+  or delete existing tests without explicit user approval.
 - Run `.standards/shared/run-gate.sh --live auto` (or `--live off` in headless environments)
   to confirm hygiene, repo standards, lint, type-check, full test suite, and cleanup all
   pass.

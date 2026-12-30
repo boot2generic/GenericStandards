@@ -36,7 +36,9 @@ Use whatever the project actually exposes:
 3. Notice friction: confusing steps, unclear naming, poor or missing error messages,
    surprising defaults, missing feedback, awkward sequences, gaps between docs and reality.
 4. Distinguish **severity**: blocking (can't accomplish the goal) vs. annoying vs. minor
-   polish. These are usually not crashes — they're experience problems.
+   polish — and still report actionable polish (unclear errors, missing `--help` detail,
+   surprising defaults, doc mismatches) concretely so the team fixes them before shipping
+   rather than leaving rough edges for the user.
 5. Stay in the user's mindset. You are not fixing anything and not reviewing code style;
    you are reporting how it *feels* to use.
 

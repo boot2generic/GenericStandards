@@ -25,6 +25,9 @@ Codes:
   PS112  unsafe subprocess call — shell=True or missing explicit timeout=
   PS113  unsafe deserialization or temp API (pickle.load/loads, tempfile.mktemp,
          yaml.load without SafeLoader)
+  PS114  unimplemented stub function (pass / ... / raise NotImplementedError
+         outside @abstractmethod / @overload / Protocol / # noop) or vacuous
+         test (pass / ... / assert True)
 
 A literal counts as "labeled" when it appears in an assignment to a name,
 a function-signature default, an f-string's static text, a dict key, an
@@ -68,6 +71,11 @@ MAX_FUNC_LINES = 60
 SUBPROCESS_ALL = {"run", "Popen", "call", "check_call", "check_output"}
 SUBPROCESS_SYNC = {"run", "call", "check_call", "check_output"}
 SAFE_YAML_LOADERS = {"SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"}
+STUB_EXEMPT_DECORATORS = {
+    "abstractmethod", "abstractclassmethod", "abstractstaticmethod",
+    "abstractproperty", "overload",
+}
+STUB_IGNORE_MARKERS = ("# noop", "standards: ignore", "ps114: ignore")
 
 
 def iter_python_files(root: Path):
@@ -498,20 +506,145 @@ def check_unsafe_apis(tree: ast.Module, report):
                            "unsafe yaml.load() without SafeLoader — use yaml.safe_load()")
 
 
+def _decorator_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Call):
+        return _decorator_name(node.func)
+    return ""
+
+
+def _base_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Subscript):
+        return _base_name(node.value)
+    return ""
+
+
+def _effective_body(body: list) -> list:
+    if (body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)):
+        return body[1:]
+    return body
+
+
+def _is_ellipsis_stmt(stmt: ast.AST) -> bool:
+    return (isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Constant)
+            and stmt.value.value is Ellipsis)
+
+
+def _is_not_implemented_raise(stmt: ast.AST) -> bool:
+    if not isinstance(stmt, ast.Raise) or stmt.exc is None:
+        return False
+    exc = stmt.exc
+    if isinstance(exc, ast.Name):
+        return exc.id == "NotImplementedError"
+    if isinstance(exc, ast.Call):
+        return _decorator_name(exc.func) == "NotImplementedError"
+    return False
+
+
+def _has_noop_marker(lines: list[str], start_line: int, end_line: int) -> bool:
+    lo = max(0, start_line - 1)
+    hi = min(len(lines), end_line)
+    for line in lines[lo:hi]:
+        low = line.lower()
+        if any(marker in low for marker in STUB_IGNORE_MARKERS):
+            return True
+    return False
+
+
+def _check_test_completeness(tree: ast.Module, report):
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not node.name.startswith("test_"):
+            continue
+        stmts = _effective_body(node.body)
+        if not stmts or (len(stmts) == 1
+                         and (isinstance(stmts[0], ast.Pass)
+                              or _is_ellipsis_stmt(stmts[0]))):
+            report(node.lineno, "PS114",
+                   f"vacuous test '{node.name}' has no assertions — "
+                   "write a real behavioral test")
+            continue
+        for sub in ast.walk(node):
+            if (isinstance(sub, ast.Assert)
+                    and isinstance(sub.test, ast.Constant)
+                    and sub.test.value is True):
+                report(sub.lineno, "PS114",
+                       f"vacuous 'assert True' in '{node.name}' — "
+                       "assert observable behavior instead")
+
+
+def _check_prod_stubs(body: list, lines: list[str], in_protocol: bool, report):
+    for node in body:
+        if isinstance(node, ast.ClassDef):
+            cls_proto = in_protocol or any(
+                _base_name(b) == "Protocol" for b in node.bases
+            )
+            _check_prod_stubs(node.body, lines, cls_proto, report)
+            continue
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name.startswith("test_"):
+            continue
+        if in_protocol or any(
+            _decorator_name(d) in STUB_EXEMPT_DECORATORS
+            for d in node.decorator_list
+        ):
+            continue
+        stmts = _effective_body(node.body)
+        if len(stmts) == 1:
+            only = stmts[0]
+            if _is_ellipsis_stmt(only):
+                report(node.lineno, "PS114",
+                       f"stub function '{node.name}' (...) — implement "
+                       "permanently or mark @abstractmethod/@overload")
+            elif _is_not_implemented_raise(only):
+                report(node.lineno, "PS114",
+                       f"stub function '{node.name}' raises NotImplementedError — "
+                       "implement permanently or mark @abstractmethod")
+            elif (isinstance(only, ast.Pass)
+                  and not _has_noop_marker(lines, node.lineno, only.lineno)):
+                report(node.lineno, "PS114",
+                       f"stub function '{node.name}' (pass) — implement "
+                       "permanently or annotate '# noop' for intentional hooks")
+
+
+def check_completeness_stubs(tree: ast.Module, rel: Path, lines: list[str], report):
+    """PS114: reject unimplemented production stubs and vacuous tests."""
+    if within_tests(rel):
+        _check_test_completeness(tree, report)
+    else:
+        _check_prod_stubs(tree.body, lines, False, report)
+
+
 def check_file(path: Path, rel: Path, violations: list):
     def report(lineno: int, code: str, message: str):
         violations.append(f"{rel}:{lineno}: {code} {message}")
 
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
     except (SyntaxError, UnicodeDecodeError) as exc:
         report(getattr(exc, "lineno", 1) or 1, "PS100", f"cannot parse: {exc}")
         return
+    source_lines = source.splitlines()
 
     check_single_class(tree, report)
     if rel.name == "__init__.py":
         check_init_empty(tree, report)
     check_test_placement(rel, tree, report)
+    check_completeness_stubs(tree, rel, source_lines, report)
     if not within_tests(rel):
         labeled, uncounted = collect_exemptions(tree)
         reported = check_comparisons(tree, report)

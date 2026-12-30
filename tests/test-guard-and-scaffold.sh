@@ -152,6 +152,106 @@ else
   "$GATE" --live off "$WORK/scaf-shell" || true
 fi
 
+# --- RS105: dangling TODO/FIXME/HACK/XXX comments flagged in production code ---
+RS105_BAD="$WORK/rs105-bad"
+mkdir -p "$RS105_BAD/src" "$RS105_BAD/scripts"
+printf 'def run():\n    # TODO: finish later\n    return 1\n' >"$RS105_BAD/src/app.py"
+printf '#!/usr/bin/env bash\n# FIXME: temporary workaround\necho ok\n' >"$RS105_BAD/scripts/helper.sh"
+rs105_out="$(python3 "$REPO_CHK" "$RS105_BAD" 2>&1 || true)"
+if grep -qF "RS105 dangling TODO" <<<"$rs105_out" \
+   && grep -qF "RS105 dangling FIXME" <<<"$rs105_out"; then
+  ok "check-repo-standards catches RS105 dangling TODO and FIXME in src/ and scripts/"
+else
+  fail "check-repo-standards missed RS105"
+  echo "$rs105_out"
+fi
+
+RS105_OK="$WORK/rs105-ok"
+mkdir -p "$RS105_OK/src" "$RS105_OK/research/spike" "$RS105_OK/tests"
+cat >"$RS105_OK/src/app.py" <<'EOF'
+LABEL = "TODO"  # string literal is not a deferred-work comment
+# TODO: explicit suppression example (repo-std: ignore)
+EOF
+printf '# Question\n# Method\n# Results\n# Recommendation\n' >"$RS105_OK/research/spike/findings.md"
+printf '# TODO: scratch note allowed in research\n' >"$RS105_OK/research/spike/note.py"
+printf '# TODO: fixture note in tests\n' >"$RS105_OK/tests/test_app.py"
+if python3 "$REPO_CHK" "$RS105_OK" >/dev/null 2>&1; then
+  ok "check-repo-standards RS105 allows literals, repo-std: ignore, research/, and tests/"
+else
+  fail "check-repo-standards RS105 false-flagged clean repo"
+  python3 "$REPO_CHK" "$RS105_OK" || true
+fi
+
+# --- No-Cheat guard-command.py: referee deny + existing linter config ask ---
+NC_PROJ="$WORK/no-cheat-proj"
+mkdir -p "$NC_PROJ/.standards/shared"
+printf '#!/usr/bin/env bash\necho gate\n' >"$NC_PROJ/.standards/shared/run-gate.sh"
+printf '# Project Context\n' >"$NC_PROJ/.standards/shared/project-context.md"
+printf 'line-length = 100\n' >"$NC_PROJ/ruff.toml"
+
+run_guard_agy "{\"cwd\":\"$NC_PROJ\",\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"$NC_PROJ/.standards/shared/run-gate.sh\",\"Target\":\"gate\",\"Replacement\":\"ok\"}}}" \
+  deny "editing installed .standards/shared/run-gate.sh blocked"
+
+run_guard_agy "{\"cwd\":\"$NC_PROJ\",\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"$NC_PROJ/.standards/shared/project-context.md\",\"Target\":\"Context\",\"Replacement\":\"Context updated\"}}}" \
+  allow "editing .standards/shared/project-context.md allowed"
+
+run_guard_agy "{\"cwd\":\"$NC_PROJ\",\"toolCall\":{\"name\":\"write_file\",\"args\":{\"Path\":\"$NC_PROJ/mypy.ini\",\"Content\":\"[mypy]\\n\"}}}" \
+  allow "creating new mypy.ini allowed"
+
+run_guard_agy "{\"cwd\":\"$NC_PROJ\",\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\"$NC_PROJ/ruff.toml\",\"Target\":\"line-length = 100\",\"Replacement\":\"ignore = ['E']\"}}}" \
+  ask "editing existing ruff.toml prompts ask"
+
+# --- RS106: blanket linter/type suppressions flagged; scoped rule codes allowed ---
+RS106_BAD="$WORK/rs106-bad"
+mkdir -p "$RS106_BAD/src"
+cat >"$RS106_BAD/src/cheats.py" <<'EOF'
+# ruff: noqa
+x = 1  # noqa
+y = 2  # type: ignore
+EOF
+cat >"$RS106_BAD/src/web.ts" <<'EOF'
+// @ts-nocheck
+/* eslint-disable */
+// @ts-ignore
+export const v = 1;
+EOF
+printf '#![allow(warnings)]\nfn main() {}\n' >"$RS106_BAD/src/main.rs"
+rs106_out="$(python3 "$REPO_CHK" "$RS106_BAD" 2>&1 || true)"
+if grep -qF "RS106 file-wide Python" <<<"$rs106_out" \
+   && grep -qF "RS106 bare '# noqa'" <<<"$rs106_out" \
+   && grep -qF "RS106 bare '# type: ignore'" <<<"$rs106_out" \
+   && grep -qF "RS106 TypeScript" <<<"$rs106_out" \
+   && grep -qF "RS106 blanket '/* eslint-disable */'" <<<"$rs106_out" \
+   && grep -qF "RS106 crate/module-wide" <<<"$rs106_out"; then
+  ok "check-repo-standards catches RS106 blanket suppressions across Python, TS, and Rust"
+else
+  fail "check-repo-standards missed one or more RS106 blanket suppressions"
+  echo "$rs106_out"
+fi
+
+RS106_OK="$WORK/rs106-ok"
+mkdir -p "$RS106_OK/src" "$RS106_OK/tests" "$RS106_OK/research/poc"
+cat >"$RS106_OK/src/scoped.py" <<'EOF'
+import json  # noqa: E402
+x: int = json.loads("1")  # type: ignore[no-any-return]
+y = 1  # noqa  # repo-std: ignore
+EOF
+cat >"$RS106_OK/src/scoped.ts" <<'EOF'
+/* eslint-disable no-bitwise */
+// @ts-expect-error intentional narrow coercion
+export const n = 1;
+EOF
+printf '#[allow(dead_code)]\nfn helper() {}\n' >"$RS106_OK/src/lib.rs"
+printf 'x = 1  # noqa\n' >"$RS106_OK/tests/test_scoped.py"
+printf '# Question\n# Method\n# Results\n# Recommendation\n' >"$RS106_OK/research/poc/findings.md"
+printf '# ruff: noqa\nx = 1\n' >"$RS106_OK/research/poc/exploit.py"
+if python3 "$REPO_CHK" "$RS106_OK" >/dev/null 2>&1; then
+  ok "check-repo-standards RS106 allows scoped rule codes, repo-std: ignore, tests/, and research/"
+else
+  fail "check-repo-standards RS106 false-flagged clean scoped repo"
+  python3 "$REPO_CHK" "$RS106_OK" || true
+fi
+
 echo
 echo "guard-and-scaffold: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

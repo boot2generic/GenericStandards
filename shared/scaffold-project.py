@@ -256,12 +256,15 @@ def main() -> int:
 if __name__ == "__main__":
     sys.exit(main())
 '''
-    test_main = f'''from {pkg}.log_setup import configure_logging
+    test_main = f'''import logging
+
+from {pkg}.log_setup import ColorFormatter, configure_logging
 
 
 def test_configure_logging() -> None:
     configure_logging("INFO")
-    assert True
+    record = logging.LogRecord("demo", logging.INFO, __file__, 1, "ready", (), None)
+    assert "ready" in ColorFormatter().format(record)
 '''
     return {
         "pyproject.toml": pyproject,
