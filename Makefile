@@ -13,11 +13,17 @@ test:
 	bash tests/test-live-and-gate.sh
 	bash tests/test-guard-and-scaffold.sh
 	bash tests/test-audit-regressions.sh
+	bash tests/test-ci-parity.sh
 
 lint:
 	bash -n install.sh shared/*.sh tests/*.sh
 	python3 shared/check-hygiene.py .
 	python3 shared/check-repo-standards.py .
-	@command -v shellcheck >/dev/null 2>&1 \
-	  && shellcheck install.sh shared/*.sh tests/*.sh \
-	  || echo "shellcheck not installed — skipping (install it for shell linting)"
+	python3 shared/check-ci-parity.py .
+	@SC="$$(command -v shellcheck 2>/dev/null || ([ -x "$$HOME/.nix-profile/bin/shellcheck" ] && echo "$$HOME/.nix-profile/bin/shellcheck") || find /nix/store -maxdepth 3 -path '*-shellcheck-*/bin/shellcheck' 2>/dev/null | head -n 1)"; \
+	  if [ -z "$$SC" ]; then \
+	    echo "ERROR: shellcheck is required for make lint (install via apt or nix profile install nixpkgs#shellcheck)" >&2; \
+	    exit 1; \
+	  fi; \
+	  "$$SC" -S warning install.sh shared/*.sh tests/test-audit-regressions.sh tests/test-ci-parity.sh && \
+	  "$$SC" -S error tests/*.sh

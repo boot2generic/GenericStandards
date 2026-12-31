@@ -17,13 +17,15 @@ Verify that a project is 100% ready to commit, tag, or push — while strictly h
 
 ## Procedure
 
-1. **Run the full quality gate** (visibly in Herdr/tmux when an attached surface exists):
+1. **Run the full quality gate & CI-pipeline parity** (visibly in Herdr/tmux when an attached surface exists):
    ```sh
    .standards/shared/run-gate.sh --live auto
    ```
    Every applicable step — `hygiene` (`check-hygiene.py`), `repo-std`
-   (`check-repo-standards.py`), `format`, `lint`, `type-check`, **full test suite**,
-   `build`, and `cleanup` — must exit `0`.
+   (`check-repo-standards.py`), `ci-parity` (`check-ci-parity.py`), `format`, `lint`,
+   `type-check`, **full test suite**, `build`, and `cleanup` — must exit `0`.
+   Never mark `RELEASE READINESS: READY` if a tool required by `.github/workflows/*.yml`
+   (such as `shellcheck`, `pytest`, `bats`, `ruff`, or `eslint`) was skipped locally.
 2. **Verify Version & Artifact Parity:**
    - Read the declared version from the project manifest (`pyproject.toml`, `package.json`,
      `Cargo.toml`, `internal/version/version.go`, `CMakeLists.txt`).

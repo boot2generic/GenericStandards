@@ -515,6 +515,7 @@ log_error() { _log_emit ERROR '31' "$*"; }
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${{BASH_SOURCE[0]}}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/log.sh
 source "$SCRIPT_DIR/lib/log.sh"
 
@@ -525,7 +526,7 @@ usage() {{
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --log-level) LOG_LEVEL="$2"; shift 2 ;;
+    --log-level) export LOG_LEVEL="$2"; shift 2 ;;
     --dry-run)   DRY_RUN=1; shift ;;
     -h|--help)   usage; exit 0 ;;
     *)           log_error "unknown argument: $1"; usage >&2; exit 2 ;;

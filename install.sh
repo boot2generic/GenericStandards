@@ -58,6 +58,7 @@ SHARED_FILES=(
   check-python-standards.py
   check-hygiene.py
   check-repo-standards.py
+  check-ci-parity.py
   guard-command.py
   scaffold-project.py
   live-runner.sh
@@ -71,6 +72,7 @@ EXEC_SHARED=(
   check-python-standards.py
   check-hygiene.py
   check-repo-standards.py
+  check-ci-parity.py
   guard-command.py
   scaffold-project.py
   live-runner.sh

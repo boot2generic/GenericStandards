@@ -128,10 +128,13 @@ cleanup_artifacts() {
   fi
 }
 
-# Step 0: Secret, PII, host-path, attribution & repo-structure standards checks
+# Step 0: Secret, PII, host-path, attribution, repo-structure & CI-workflow parity checks
 printf 'Hygiene & Repo:\n'
 run_step "repo" "hygiene" "python3 \"$SELF_DIR/check-hygiene.py\" ."
 run_step "repo" "repo-std" "python3 \"$SELF_DIR/check-repo-standards.py\" ."
+if [ -f "$SELF_DIR/check-ci-parity.py" ]; then
+  run_step "repo" "ci-parity" "python3 \"$SELF_DIR/check-ci-parity.py\" ."
+fi
 printf '\n'
 
 # Parse blocks from detect-stack.sh

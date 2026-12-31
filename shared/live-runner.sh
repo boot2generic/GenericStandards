@@ -319,9 +319,9 @@ cmd_run() {
         focus_bool="true"
       fi
       if [ "$mode" = "pane" ]; then
-        herdr-app do terminal.open --place right --folder "$cwd" --argv "[\"$payload\"]" >/dev/null
+        herdr-app "do" terminal.open --place right --folder "$cwd" --argv "[\"$payload\"]" >/dev/null
       else
-        herdr-app do tab.new --name "live:${slug}" --folder "$cwd" --focus "$focus_bool" --argv "[\"$payload\"]" >/dev/null
+        herdr-app "do" tab.new --name "live:${slug}" --folder "$cwd" --focus "$focus_bool" --argv "[\"$payload\"]" >/dev/null
       fi
       local waited=0 max_wait="${LIVE_RUNNER_MAX_WAIT_SEC:-3600}"
       while [ ! -f "$state_dir/done" ]; do
@@ -497,7 +497,8 @@ cmd_start() {
 
   local launch_cmd=""
   printf -v launch_cmd '%q ' "$@"
-  local full_cmd="cd $(printf '%q' "$cwd") && exec ${launch_cmd}"
+  local full_cmd
+  full_cmd="cd $(printf '%q' "$cwd") && exec ${launch_cmd}"
 
   case "$surface" in
     tmux)
@@ -558,9 +559,9 @@ fi
 EOF
       chmod 0755 "$hwrap"
       if [ "$mode" = "pane" ]; then
-        herdr-app do terminal.open --place right --folder "$cwd" --argv "[\"$hwrap\"]" >/dev/null
+        herdr-app "do" terminal.open --place right --folder "$cwd" --argv "[\"$hwrap\"]" >/dev/null
       else
-        herdr-app do tab.new --name "live:${slug}" --folder "$cwd" --focus "$focus_bool" --argv "[\"$hwrap\"]" >/dev/null
+        herdr-app "do" tab.new --name "live:${slug}" --folder "$cwd" --focus "$focus_bool" --argv "[\"$hwrap\"]" >/dev/null
       fi
       ;;
     *)

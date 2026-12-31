@@ -262,10 +262,10 @@ if [ "$FOUND" -eq 0 ]; then
     else M_BUILD="unavailable"; fi
     emit "generic-make" "." \
       "unavailable" "$M_LINT" "unavailable" "$M_FORMAT" "$M_FORMAT_FIX" "$M_TEST" "$M_BUILD"
-  elif find . -maxdepth 2 -type f -name '*.sh' -not -path './.git/*' -not -path './.standards/*' -not -path './.claude/*' -not -path './research/*' | grep -q .; then
-    SH_LINT='find . -maxdepth 2 -type f -name "*.sh" -not -path "./.git/*" -not -path "./.standards/*" -not -path "./.claude/*" -not -path "./research/*" -exec bash -n {} +'
+  elif find . -maxdepth 3 -type f -name '*.sh' -not -path './.git/*' -not -path './.standards/*' -not -path './.claude/*' -not -path './research/*' | grep -q .; then
+    SH_LINT='find . -maxdepth 3 -type f -name "*.sh" -not -path "./.git/*" -not -path "./.standards/*" -not -path "./.claude/*" -not -path "./research/*" -exec bash -n {} +'
     if command -v shellcheck >/dev/null 2>&1; then
-      SH_LINT="$SH_LINT && find . -maxdepth 2 -type f -name \"*.sh\" -not -path \"./.git/*\" -not -path \"./.standards/*\" -not -path \"./.claude/*\" -not -path \"./research/*\" -exec shellcheck {} +"
+      SH_LINT="$SH_LINT && find . -maxdepth 3 -type f -name \"*.sh\" -not -path \"./.git/*\" -not -path \"./.standards/*\" -not -path \"./.claude/*\" -not -path \"./research/*\" -exec shellcheck -x -P SCRIPTDIR {} +"
     fi
     if find ./tests -maxdepth 2 -type f -name 'test*.sh' 2>/dev/null | grep -q .; then
       SH_TEST='find tests -maxdepth 2 -type f -name "test*.sh" | sort | while IFS= read -r t; do bash "$t" || exit 1; done'
