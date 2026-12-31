@@ -95,8 +95,13 @@ usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-
 while [ $# -gt 0 ]; do
   case "$1" in
     --user)         MODE="user"; shift ;;
-    --project)      MODE="project"; shift; if [ $# -gt 0 ] && [[ "$1" != --* ]]; then PROJECT_DIR="$1"; shift; fi ;;
-    --targets)      TARGETS_CSV="$2"; shift 2 ;;
+    --project)      MODE="project"; shift; if [ $# -gt 0 ] && [[ "$1" != -* ]]; then PROJECT_DIR="$1"; shift; fi ;;
+    --targets)
+      if [ $# -lt 2 ]; then
+        echo "ERROR: --targets requires a comma-separated value" >&2
+        usage 1
+      fi
+      TARGETS_CSV="$2"; shift 2 ;;
     --no-telemetry|--local-llm) NO_TELEMETRY=1; shift ;;
     --no-hooks)     ENABLE_HOOKS=0; shift ;;
     --force)        FORCE=1; shift ;;
@@ -333,7 +338,7 @@ if enable_hooks:
         )
     ]
     pre.append({
-        "matcher": "Bash|Edit|MultiEdit|Write",
+        "matcher": "Bash|Edit|MultiEdit|Write|NotebookEdit",
         "hooks": [
             {
                 "type": "command",
@@ -509,12 +514,26 @@ if [ "$MODE" = "user" ]; then
     local file="$1"
     [ -f "$file" ] || return 0
     if [ "$DRY_RUN" = 1 ]; then say "  [dry-run] rewrite $file"; return 0; fi
-    local tmp
-    tmp="$(mktemp)"
-    sed \
-      -e "s#\.standards/shared/#${ABS_SHARED//#/\\#}#g" \
-      -e "s#\.standards/agents/#${ABS_AGENTS//#/\\#}#g" \
-      "$file" > "$tmp" && mv "$tmp" "$file"
+    if command -v python3 >/dev/null 2>&1; then
+      python3 - "$file" "$ABS_SHARED" "$ABS_AGENTS" <<'PY'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+txt = txt.replace(".standards/shared/", sys.argv[2]).replace(".standards/agents/", sys.argv[3])
+p.write_text(txt, encoding="utf-8")
+PY
+    else
+      local tmp esc_s esc_a
+      tmp="$(mktemp)"
+      esc_s="${ABS_SHARED//\\/\\\\}"; esc_s="${esc_s//&/\\&}"; esc_s="${esc_s//#/\\#}"
+      esc_a="${ABS_AGENTS//\\/\\\\}"; esc_a="${esc_a//&/\\&}"; esc_a="${esc_a//#/\\#}"
+      sed \
+        -e "s#\.standards/shared/#${esc_s}#g" \
+        -e "s#\.standards/agents/#${esc_a}#g" \
+        "$file" > "$tmp" && mv "$tmp" "$file"
+    fi
   }
   for s in "${SKILLS[@]}"; do
     while IFS= read -r f; do rewrite "$f"; done < <(find "$TARGET/skills/$s" -name '*.md' 2>/dev/null)
@@ -572,7 +591,7 @@ if p.is_file():
 data["generic-standards-guard"] = {
     "PreToolUse": [
         {
-            "matcher": "run_command|edit_file|write_file",
+            "matcher": "run_command|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|edit_notebook",
             "hooks": [
                 {
                     "type": "command",
@@ -617,7 +636,7 @@ out = {
     "generic-standards-guard": {
         "PreToolUse": [
             {
-                "matcher": "run_command|edit_file|write_file",
+                "matcher": "run_command|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|edit_notebook",
                 "hooks": [
                     {
                         "type": "command",
@@ -685,7 +704,7 @@ if has_target claude; then
   else
     CLAUDE_DIR="${PROJ_ROOT}/.claude"
     CLAUDE_BACKUP="$CLAUDE_DIR/.skill-backups/$TS"
-    CLAUDE_GUARD_CMD="python3 .standards/shared/guard-command.py"
+    CLAUDE_GUARD_CMD='python3 "${CLAUDE_PROJECT_DIR:-.}/.standards/shared/guard-command.py"'
     CLAUDE_MD="${PROJ_ROOT}/CLAUDE.md"
     CLAUDE_CMD_PREFIX=".standards/shared"
   fi

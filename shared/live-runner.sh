@@ -180,6 +180,21 @@ EOF
   chmod 0755 "$payload"
 }
 
+herdr_state_dir() {
+  local base="${XDG_RUNTIME_DIR:-/tmp}/live-runner-${UID}"
+  mkdir -p "$base"
+  chmod 0700 "$base" 2>/dev/null || true
+  printf '%s' "$base"
+}
+
+validate_uint() {
+  local val="$1" flag="$2"
+  if [[ ! "$val" =~ ^[0-9]+$ ]]; then
+    echo "live-runner: $flag requires a non-negative integer, got: $val" >&2
+    exit 2
+  fi
+}
+
 cmd_run() {
   local slug="verify"
   local mode="tab"
@@ -308,8 +323,18 @@ cmd_run() {
       else
         herdr-app do tab.new --name "live:${slug}" --folder "$cwd" --focus "$focus_bool" --argv "[\"$payload\"]" >/dev/null
       fi
+      local waited=0 max_wait="${LIVE_RUNNER_MAX_WAIT_SEC:-3600}"
       while [ ! -f "$state_dir/done" ]; do
+        if [ "$waited" -ge $((max_wait * 10)) ]; then
+          echo "live-runner: herdr-app run timed out after ${max_wait}s" >&2
+          return 124
+        fi
+        if [ $((waited % 20)) -eq 0 ] && ! herdr-app status >/dev/null 2>&1; then
+          echo "live-runner: herdr-app became unavailable before command completed" >&2
+          return 130
+        fi
         sleep 0.1
+        waited=$((waited + 1))
       done
       local rc=1
       if [ -f "$state_dir/rc" ]; then
@@ -326,8 +351,19 @@ cmd_run() {
       local term_name="live-${slug}"
       hc rm "$term_name" >/dev/null 2>&1 || true
       hc run --bg --outlive-parent --name "$term_name" --cwd "$cwd" "$payload" >/dev/null
+      local waited=0 max_wait="${LIVE_RUNNER_MAX_WAIT_SEC:-3600}"
       while [ ! -f "$state_dir/done" ]; do
+        if [ "$waited" -ge $((max_wait * 10)) ]; then
+          echo "live-runner: hc run timed out after ${max_wait}s" >&2
+          return 124
+        fi
+        if [ $((waited % 20)) -eq 0 ] && ! hc ls 2>/dev/null | grep -qF "$term_name"; then
+          [ -f "$state_dir/done" ] && break
+          echo "live-runner: hc terminal $term_name closed before command completed" >&2
+          return 130
+        fi
         sleep 0.1
+        waited=$((waited + 1))
       done
       local rc=1
       if [ -f "$state_dir/rc" ]; then
@@ -384,6 +420,13 @@ cmd_snapshot() {
   if command -v hc >/dev/null 2>&1; then
     hc read --lines "$lines" "live-${slug}" 2>/dev/null && return 0
   fi
+
+  local hlog
+  hlog="$(herdr_state_dir)/herdr-${slug}.log"
+  if [ -f "$hlog" ]; then
+    tail -n "$lines" "$hlog" 2>/dev/null || true
+    return 0
+  fi
   echo "live-runner: no active live:${slug} view found" >&2
   return 1
 }
@@ -401,6 +444,7 @@ cmd_wait_for() {
       *) break ;;
     esac
   done
+  validate_uint "$timeout" "--timeout"
   local pattern="${1:-}"
   if [ -z "$pattern" ]; then
     echo "live-runner: wait-for requires a regex pattern" >&2
@@ -412,7 +456,7 @@ cmd_wait_for() {
     local -a sargs=(--name "$slug")
     [ -n "$sock" ] && sargs+=(--tmux-socket "$sock")
     snap="$(cmd_snapshot "${sargs[@]}" 2>/dev/null || true)"
-    if grep -Eq "$pattern" <<<"$snap"; then
+    if grep -Eq -e "$pattern" <<<"$snap"; then
       printf '%s\n' "$snap"
       return 0
     fi
@@ -492,12 +536,31 @@ cmd_start() {
       hc run --bg --outlive-parent --name "live-${slug}" --cwd "$cwd" bash -lc "$full_cmd" >/dev/null
       ;;
     herdr-app)
+      validate_uint "$wait_timeout" "--wait-timeout"
       local focus_bool="false"
       [ "$focus" -eq 1 ] && focus_bool="true"
+      local hdir hlog hpid hwrap
+      hdir="$(herdr_state_dir)"
+      hlog="${hdir}/herdr-${slug}.log"
+      hpid="${hdir}/herdr-${slug}.pid"
+      hwrap="${hdir}/herdr-${slug}.sh"
+      rm -f "$hlog" "$hpid"
+      cat <<EOF >"$hwrap"
+#!/usr/bin/env bash
+set -u
+printf '%s\n' "\$\$" > $(printf '%q' "$hpid")
+cd $(printf '%q' "$cwd")
+if command -v script >/dev/null 2>&1; then
+  exec script -qefc $(printf '%q' "$launch_cmd") $(printf '%q' "$hlog")
+else
+  exec ${launch_cmd} > >(tee $(printf '%q' "$hlog")) 2>&1
+fi
+EOF
+      chmod 0755 "$hwrap"
       if [ "$mode" = "pane" ]; then
-        herdr-app do terminal.open --place right --folder "$cwd" --argv "[\"bash\",\"-lc\",$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$full_cmd")]" >/dev/null
+        herdr-app do terminal.open --place right --folder "$cwd" --argv "[\"$hwrap\"]" >/dev/null
       else
-        herdr-app do tab.new --name "live:${slug}" --folder "$cwd" --focus "$focus_bool" --argv "[\"bash\",\"-lc\",$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$full_cmd")]" >/dev/null
+        herdr-app do tab.new --name "live:${slug}" --folder "$cwd" --focus "$focus_bool" --argv "[\"$hwrap\"]" >/dev/null
       fi
       ;;
     *)
@@ -564,6 +627,7 @@ cmd_stop() {
   done
   slug="$(sanitize_slug "$slug")"
 
+  local stopped_tmux=""
   if command -v tmux >/dev/null 2>&1; then
     local pane_id
     pane_id="$(resolve_tmux_pane "$slug" "$sock" || true)"
@@ -571,10 +635,23 @@ cmd_stop() {
       local -a tcmd=(tmux)
       [ -n "$sock" ] && tcmd+=(-L "$sock")
       "${tcmd[@]}" send-keys -t "$pane_id" C-c 2>/dev/null || true
+      stopped_tmux=1
       sleep 0.1
     fi
-  elif command -v hc >/dev/null 2>&1; then
+  fi
+  if [ -z "$stopped_tmux" ] && command -v hc >/dev/null 2>&1; then
     hc interrupt "live-${slug}" >/dev/null 2>&1 || true
+  fi
+  local hpid
+  hpid="$(herdr_state_dir)/herdr-${slug}.pid"
+  if [ -f "$hpid" ]; then
+    local pid_val
+    pid_val="$(cat "$hpid" 2>/dev/null || true)"
+    if [[ "$pid_val" =~ ^[0-9]+$ ]]; then
+      kill -INT "$pid_val" 2>/dev/null || true
+      sleep 0.1
+      kill -TERM "$pid_val" 2>/dev/null || true
+    fi
   fi
 
   if [ "$keep" -eq 0 ]; then
@@ -614,6 +691,15 @@ cmd_close() {
     hc kill "live-${slug}" >/dev/null 2>&1 || true
     hc rm "live-${slug}" >/dev/null 2>&1 || true
   fi
+
+  local hdir
+  hdir="$(herdr_state_dir)"
+  if [ -f "${hdir}/herdr-${slug}.pid" ]; then
+    local pid_val
+    pid_val="$(cat "${hdir}/herdr-${slug}.pid" 2>/dev/null || true)"
+    [[ "$pid_val" =~ ^[0-9]+$ ]] && kill -TERM "$pid_val" 2>/dev/null || true
+  fi
+  rm -f "${hdir}/herdr-${slug}.pid" "${hdir}/herdr-${slug}.log" "${hdir}/herdr-${slug}.sh" 2>/dev/null || true
 }
 
 main() {

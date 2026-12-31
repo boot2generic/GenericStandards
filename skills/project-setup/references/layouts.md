@@ -146,7 +146,7 @@ dev = ["ruff", "mypy", "pytest"]
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["research"]  # exploratory code is exempt from the gate
+extend-exclude = ["research", ".standards"]  # exploratory & installed gate code exempt
 
 [tool.ruff.lint]
 # PLR2004: no magic values in comparisons (backs up the shared standards checker)
@@ -285,13 +285,14 @@ if __name__ == "__main__":
 
 ```python
 def test_placeholder() -> None:
-    assert True
+    assert 1 + 1 == 2
 ```
 
 **.gitignore**
 
 ```
 # AI assistant tooling & local secrets — never pushed
+.standards/
 .claude/
 CLAUDE.md
 CLAUDE.local.md
@@ -352,9 +353,17 @@ the version from `package.json`); transpiled JS usually goes to `dist/` (gitigno
     "format": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "tsc"
+    "build": "tsc -p tsconfig.build.json"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^22.10.0",
+    "eslint": "^9.17.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.19.0",
+    "vitest": "^2.1.8"
+  }
 }
 ```
 
@@ -367,10 +376,24 @@ the version from `package.json`); transpiled JS usually goes to `dist/` (gitigno
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
-    "outDir": "dist",
-    "rootDir": "src"
+    "noEmit": true,
+    "types": ["node"]
   },
   "include": ["src", "tests"]
+}
+```
+
+**tsconfig.build.json**
+
+```json
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"]
 }
 ```
 
@@ -381,7 +404,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default [
-  { ignores: ["dist/", "build/", "coverage/", "research/"] },
+  { ignores: ["dist/", "build/", "coverage/", "research/", ".standards/"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   { rules: { "no-console": "error" } },
@@ -392,13 +415,14 @@ export default [
 
 ```ts
 import { test, expect } from "vitest";
-test("placeholder", () => { expect(true).toBe(true); });
+test("placeholder", () => { expect(1 + 1).toBe(2); });
 ```
 
 **.gitignore**
 
 ```
 # AI assistant tooling & local secrets — never pushed
+.standards/
 .claude/
 CLAUDE.md
 CLAUDE.local.md
@@ -451,8 +475,11 @@ desired).
 **.golangci.yml**
 
 ```yaml
+version: "2"
 linters:
-  enable: [govet, staticcheck, errcheck, gofmt]
+  enable: [govet, staticcheck, errcheck]
+formatters:
+  enable: [gofmt]
 ```
 
 **main.go** (structured stdlib `log/slog` + `--log-level`, never raw `println`):
@@ -488,6 +515,7 @@ func TestPlaceholder(t *testing.T) {}
 
 ```
 # AI assistant tooling & local secrets — never pushed
+.standards/
 .claude/
 CLAUDE.md
 CLAUDE.local.md
@@ -543,13 +571,14 @@ dbg_macro = "deny"
 
 ```rust
 #[test]
-fn placeholder() { assert!(true); }
+fn placeholder() { assert_eq!(1 + 1, 2); }
 ```
 
 **.gitignore**
 
 ```
 # AI assistant tooling & local secrets — never pushed
+.standards/
 .claude/
 CLAUDE.md
 CLAUDE.local.md

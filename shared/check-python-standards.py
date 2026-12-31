@@ -52,6 +52,8 @@ from pathlib import Path
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache",
     ".pytest_cache", "node_modules", "build", "dist", ".eggs", ".tox",
+    ".standards", ".claude", ".agent", ".agents", ".herdr", ".cursor",
+    ".skill-backups", "target",
     "research",  # exploratory code is exempt from the gate by standard
 }
 ALLOWED_INTS = {-1, 0, 1}
@@ -170,6 +172,49 @@ def mark_constants(sub: ast.AST, *sets):
                 target.add(id(node))
 
 
+def mark_assigned_constants(sub: ast.AST, labeled: set) -> None:
+    """Mark constants directly inside an assignment RHS without exempting
+    unlabeled arguments passed into function calls (e.g. `x = sleep(30)`)."""
+    if sub is None:
+        return
+    if isinstance(sub, ast.Constant):
+        labeled.add(id(sub))
+        return
+    if isinstance(sub, (ast.Call, ast.Lambda)):
+        return
+    if isinstance(sub, (ast.Tuple, ast.List, ast.Set)):
+        for elt in sub.elts:
+            mark_assigned_constants(elt, labeled)
+    elif isinstance(sub, ast.Dict):
+        for k in sub.keys:
+            if k is not None:
+                mark_assigned_constants(k, labeled)
+        for v in sub.values:
+            mark_assigned_constants(v, labeled)
+    elif isinstance(sub, ast.UnaryOp):
+        mark_assigned_constants(sub.operand, labeled)
+    elif isinstance(sub, ast.BinOp):
+        mark_assigned_constants(sub.left, labeled)
+        mark_assigned_constants(sub.right, labeled)
+    elif isinstance(sub, ast.BoolOp):
+        for v in sub.values:
+            mark_assigned_constants(v, labeled)
+    elif isinstance(sub, ast.IfExp):
+        mark_assigned_constants(sub.body, labeled)
+        mark_assigned_constants(sub.orelse, labeled)
+    elif isinstance(sub, ast.Subscript):
+        mark_assigned_constants(sub.value, labeled)
+        mark_assigned_constants(sub.slice, labeled)
+    elif isinstance(sub, ast.Slice):
+        mark_assigned_constants(sub.lower, labeled)
+        mark_assigned_constants(sub.upper, labeled)
+        mark_assigned_constants(sub.step, labeled)
+    elif isinstance(sub, ast.Starred):
+        mark_assigned_constants(sub.value, labeled)
+    elif isinstance(sub, ast.NamedExpr):
+        mark_assigned_constants(sub.value, labeled)
+
+
 def collect_exemptions(tree: ast.Module):
     """labeled: exempt from PS106 (the literal has a name attached).
     uncounted: additionally exempt from PS107 counting (template/structural
@@ -177,7 +222,7 @@ def collect_exemptions(tree: ast.Module):
     labeled, uncounted = set(), set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-            mark_constants(node.value, labeled)
+            mark_assigned_constants(node.value, labeled)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             for default in list(node.args.defaults) + list(node.args.kw_defaults):
                 if default is not None:
@@ -432,15 +477,30 @@ def check_function_size(tree: ast.Module, report):
 
 
 def check_subprocess_safety(tree: ast.Module, report):
-    """PS112: disallow shell=True and require timeout= on sync subprocess calls."""
+    """PS112: disallow shell=True, os.system, and missing timeout= on sync subprocess calls."""
     imported_sub = set()
+    imported_os_system = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "subprocess":
             for alias in node.names:
                 if alias.name in SUBPROCESS_ALL:
                     imported_sub.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "os":
+            for alias in node.names:
+                if alias.name == "system":
+                    imported_os_system.add(alias.asname or alias.name)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
+            continue
+        if (
+            (isinstance(node.func, ast.Attribute)
+             and isinstance(node.func.value, ast.Name)
+             and node.func.value.id == "os"
+             and node.func.attr == "system")
+            or (isinstance(node.func, ast.Name) and node.func.id in imported_os_system)
+        ):
+            report(node.lineno, "PS112",
+                   "os.system() invokes a shell — use subprocess.run([...], timeout=...)")
             continue
         fn_name = None
         if (isinstance(node.func, ast.Attribute)
@@ -468,21 +528,52 @@ def check_subprocess_safety(tree: ast.Module, report):
                    "bound external command execution")
 
 
+def _has_safe_yaml_loader(node: ast.Call) -> bool:
+    for kw in node.keywords:
+        if kw.arg == "Loader":
+            val = kw.value
+            lname = val.id if isinstance(val, ast.Name) else (
+                val.attr if isinstance(val, ast.Attribute) else ""
+            )
+            if lname in SAFE_YAML_LOADERS:
+                return True
+    return False
+
+
 def check_unsafe_apis(tree: ast.Module, report):
     """PS113: flag insecure temp/deserialization APIs (mktemp, pickle, yaml.load)."""
-    imported_unsafe = set()
+    imported_mktemp = set()
+    imported_pickle: dict[str, str] = {}
+    imported_yaml_load = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "tempfile":
-            for alias in node.names:
-                if alias.name == "mktemp":
-                    imported_unsafe.add(alias.asname or alias.name)
+        if isinstance(node, ast.ImportFrom):
+            if node.module == "tempfile":
+                for alias in node.names:
+                    if alias.name == "mktemp":
+                        imported_mktemp.add(alias.asname or alias.name)
+            elif node.module == "pickle":
+                for alias in node.names:
+                    if alias.name in {"load", "loads"}:
+                        imported_pickle[alias.asname or alias.name] = alias.name
+            elif node.module == "yaml":
+                for alias in node.names:
+                    if alias.name == "load":
+                        imported_yaml_load.add(alias.asname or alias.name)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if isinstance(func, ast.Name) and func.id in imported_unsafe:
-            report(node.lineno, "PS113",
-                   "unsafe tempfile.mktemp() — use mkstemp() or NamedTemporaryFile()")
+        if isinstance(func, ast.Name):
+            if func.id in imported_mktemp:
+                report(node.lineno, "PS113",
+                       "unsafe tempfile.mktemp() — use mkstemp() or NamedTemporaryFile()")
+            elif func.id in imported_pickle:
+                orig = imported_pickle[func.id]
+                report(node.lineno, "PS113",
+                       f"unsafe pickle.{orig}() — use JSON or a safe schema format")
+            elif func.id in imported_yaml_load and not _has_safe_yaml_loader(node):
+                report(node.lineno, "PS113",
+                       "unsafe yaml.load() without SafeLoader — use yaml.safe_load()")
         elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
             mod, attr = func.value.id, func.attr
             if mod == "tempfile" and attr == "mktemp":
@@ -492,16 +583,7 @@ def check_unsafe_apis(tree: ast.Module, report):
                 report(node.lineno, "PS113",
                        f"unsafe pickle.{attr}() — use JSON or a safe schema format")
             elif mod == "yaml" and attr == "load":
-                loader_ok = False
-                for kw in node.keywords:
-                    if kw.arg == "Loader":
-                        val = kw.value
-                        lname = val.id if isinstance(val, ast.Name) else (
-                            val.attr if isinstance(val, ast.Attribute) else ""
-                        )
-                        if lname in SAFE_YAML_LOADERS:
-                            loader_ok = True
-                if not loader_ok:
+                if not _has_safe_yaml_loader(node):
                     report(node.lineno, "PS113",
                            "unsafe yaml.load() without SafeLoader — use yaml.safe_load()")
 
@@ -562,11 +644,28 @@ def _has_noop_marker(lines: list[str], start_line: int, end_line: int) -> bool:
     return False
 
 
-def _check_test_completeness(tree: ast.Module, report):
+ASSERTION_CALL_NAMES = {"raises", "fail", "warns", "deprecated_call"}
+ASSERTION_CALL_PREFIXES = ("assert", "expect", "check", "verify")
+
+
+def _is_assertion_call(call: ast.Call) -> bool:
+    name = ""
+    if isinstance(call.func, ast.Name):
+        name = call.func.id
+    elif isinstance(call.func, ast.Attribute):
+        name = call.func.attr
+    low = name.lower()
+    return low in ASSERTION_CALL_NAMES or low.startswith(ASSERTION_CALL_PREFIXES)
+
+
+def _check_test_completeness(tree: ast.Module, lines: list[str], report):
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if not node.name.startswith("test_"):
+            continue
+        end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
+        if _has_noop_marker(lines, node.lineno, end_ln):
             continue
         stmts = _effective_body(node.body)
         if not stmts or (len(stmts) == 1
@@ -576,13 +675,20 @@ def _check_test_completeness(tree: ast.Module, report):
                    f"vacuous test '{node.name}' has no assertions — "
                    "write a real behavioral test")
             continue
+        has_assertion = False
         for sub in ast.walk(node):
-            if (isinstance(sub, ast.Assert)
-                    and isinstance(sub.test, ast.Constant)
-                    and sub.test.value is True):
-                report(sub.lineno, "PS114",
-                       f"vacuous 'assert True' in '{node.name}' — "
-                       "assert observable behavior instead")
+            if isinstance(sub, ast.Assert):
+                has_assertion = True
+                if isinstance(sub.test, ast.Constant) and sub.test.value is True:
+                    report(sub.lineno, "PS114",
+                           f"vacuous 'assert True' in '{node.name}' — "
+                           "assert observable behavior instead")
+            elif isinstance(sub, ast.Call) and _is_assertion_call(sub):
+                has_assertion = True
+        if not has_assertion:
+            report(node.lineno, "PS114",
+                   f"vacuous test '{node.name}' has no assertions — "
+                   "write a real behavioral test")
 
 
 def _check_prod_stubs(body: list, lines: list[str], in_protocol: bool, report):
@@ -603,7 +709,13 @@ def _check_prod_stubs(body: list, lines: list[str], in_protocol: bool, report):
         ):
             continue
         stmts = _effective_body(node.body)
-        if len(stmts) == 1:
+        end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
+        if len(stmts) == 0:
+            if not _has_noop_marker(lines, node.lineno, end_ln):
+                report(node.lineno, "PS114",
+                       f"stub function '{node.name}' (docstring-only) — implement "
+                       "permanently or annotate '# noop' for intentional hooks")
+        elif len(stmts) == 1:
             only = stmts[0]
             if _is_ellipsis_stmt(only):
                 report(node.lineno, "PS114",
@@ -623,7 +735,7 @@ def _check_prod_stubs(body: list, lines: list[str], in_protocol: bool, report):
 def check_completeness_stubs(tree: ast.Module, rel: Path, lines: list[str], report):
     """PS114: reject unimplemented production stubs and vacuous tests."""
     if within_tests(rel):
-        _check_test_completeness(tree, report)
+        _check_test_completeness(tree, lines, report)
     else:
         _check_prod_stubs(tree.body, lines, False, report)
 
@@ -640,7 +752,8 @@ def check_file(path: Path, rel: Path, violations: list):
         return
     source_lines = source.splitlines()
 
-    check_single_class(tree, report)
+    if not within_tests(rel):
+        check_single_class(tree, report)
     if rel.name == "__init__.py":
         check_init_empty(tree, report)
     check_test_placement(rel, tree, report)

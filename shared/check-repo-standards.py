@@ -21,10 +21,15 @@ import sys
 from pathlib import Path
 
 REQUIRED_RESEARCH_SECTIONS = ("question", "method", "results", "recommendation")
-SRC_ROOTS = ("src", "cmd", "internal", "lib")
-DEFERRED_SRC_ROOTS = ("src", "cmd", "internal", "lib", "pkg", "scripts")
-CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".go", ".rs"}
-DEFERRED_CODE_SUFFIXES = CODE_SUFFIXES | {".sh", ".bash", ".c", ".cc", ".cpp", ".h", ".hpp"}
+SRC_ROOTS = ("src", "cmd", "internal", "lib", "include")
+DEFERRED_SRC_ROOTS = ("src", "cmd", "internal", "lib", "pkg", "scripts", "include")
+CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".go", ".rs", ".c", ".cc", ".cpp", ".h", ".hpp"}
+DEFERRED_CODE_SUFFIXES = CODE_SUFFIXES | {".sh", ".bash"}
+POLYGLOT_SKIP = {
+    ".git", ".standards", ".claude", ".agent", ".agents", ".herdr", ".venv", "venv",
+    "node_modules", "target", "build", "dist", "research", "tests", "docs",
+    "scripts", "skills", "agents", "shared", ".skill-backups", "__pycache__",
+}
 SEMVER_TOKEN_RE = re.compile(r"(?:^|[-_.v])(\d+\.\d+(?:\.\d+)?)")
 RESEARCH_IMPORT_RE = re.compile(
     r"(?:^\s*(?:from|import)\s+research\b|['\"](?:\.\./)+research/)",
@@ -42,6 +47,24 @@ BLANKET_SUPPRESS_PATTERNS = (
 IGNORE_MARKER = "repo-std: ignore"
 
 
+def _toml_section_version(text: str, sections: tuple[str, ...]) -> str | None:
+    """Return `version = "..."` only from the specified TOML table section(s)."""
+    in_section = False
+    for raw in text.splitlines():
+        ln = raw.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        if ln.startswith("["):
+            header = ln.split("#", 1)[0].strip()
+            in_section = header in sections
+            continue
+        if in_section:
+            m = re.match(r'^version\s*=\s*"([^"]+)"', ln)
+            if m:
+                return m.group(1).strip()
+    return None
+
+
 def detect_declared_version(root: Path) -> str | None:
     """Read declared project version from common language manifests."""
     pkg_json = root / "package.json"
@@ -53,16 +76,29 @@ def detect_declared_version(root: Path) -> str | None:
         except (OSError, json.JSONDecodeError):
             pass
 
-    for manifest in ("pyproject.toml", "Cargo.toml"):
+    for manifest, sections in (
+        ("pyproject.toml", ("[project]", "[tool.poetry]")),
+        ("Cargo.toml", ("[package]",)),
+    ):
         path = root / manifest
         if path.is_file():
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            match = re.search(r'(?m)^\s*version\s*=\s*"([^"]+)"', text)
+            ver = _toml_section_version(text, sections)
+            if ver:
+                return ver
+
+    cmake = root / "CMakeLists.txt"
+    if cmake.is_file():
+        try:
+            text = cmake.read_text(encoding="utf-8", errors="ignore")
+            match = re.search(r"(?im)^\s*project\s*\([^)]*\bVERSION\s+(\d+\.\d+(?:\.\d+)?)", text)
             if match:
                 return match.group(1).strip()
+        except OSError:
+            pass
 
     go_ver = root / "internal" / "version" / "version.go"
     if go_ver.is_file():
@@ -76,6 +112,34 @@ def detect_declared_version(root: Path) -> str | None:
     return None
 
 
+def iter_source_roots(root: Path, names: tuple[str, ...]) -> list[Path]:
+    """Return production source directories at root and 1-level polyglot subdirs."""
+    found: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(base: Path) -> None:
+        if base.is_dir() and base not in seen:
+            seen.add(base)
+            found.append(base)
+
+    for folder in names:
+        _add(root / folder)
+    try:
+        for child in sorted(root.iterdir()):
+            if (
+                not child.is_dir()
+                or child.name.startswith(".")
+                or child.name in POLYGLOT_SKIP
+                or (child / ".git").exists()
+            ):
+                continue
+            for folder in names:
+                _add(child / folder)
+    except OSError:
+        pass
+    return found
+
+
 def check_build_artifacts(root: Path, violations: list[str]) -> None:
     """RS101: every file in build/ must carry a version in its filename."""
     build_dir = root / "build"
@@ -85,10 +149,7 @@ def check_build_artifacts(root: Path, violations: list[str]) -> None:
     for item in sorted(build_dir.iterdir()):
         if not item.is_file() or item.name in {".gitkeep", ".gitignore"}:
             continue
-        if version:
-            has_ver = version in item.name
-        else:
-            has_ver = bool(SEMVER_TOKEN_RE.search(item.name))
+        has_ver = bool(SEMVER_TOKEN_RE.search(item.name)) or bool(version and version in item.name)
         if not has_ver:
             hint = f"version '{version}'" if version else "a version token (<name>-<version>)"
             violations.append(
@@ -130,10 +191,7 @@ def check_research_folders(root: Path, violations: list[str]) -> None:
 
 def check_research_imports(root: Path, violations: list[str]) -> None:
     """RS103: production source directories must never import from research/."""
-    for folder in SRC_ROOTS:
-        base = root / folder
-        if not base.is_dir():
-            continue
+    for base in iter_source_roots(root, SRC_ROOTS):
         for path in sorted(base.rglob("*")):
             if not path.is_file() or path.suffix not in CODE_SUFFIXES:
                 continue
@@ -177,10 +235,7 @@ def check_changelog(root: Path, violations: list[str]) -> None:
 
 def check_deferred_work_markers(root: Path, violations: list[str]) -> None:
     """RS105: forbid dangling TODO/FIXME/HACK/XXX comments in production source."""
-    for folder in DEFERRED_SRC_ROOTS:
-        base = root / folder
-        if not base.is_dir():
-            continue
+    for base in iter_source_roots(root, DEFERRED_SRC_ROOTS):
         for path in sorted(base.rglob("*")):
             if not path.is_file() or path.suffix not in DEFERRED_CODE_SUFFIXES:
                 continue
@@ -203,10 +258,7 @@ def check_deferred_work_markers(root: Path, violations: list[str]) -> None:
 
 def check_blanket_suppressions(root: Path, violations: list[str]) -> None:
     """RS106: forbid blanket linter/type-checker suppression cheats in production code."""
-    for folder in DEFERRED_SRC_ROOTS:
-        base = root / folder
-        if not base.is_dir():
-            continue
+    for base in iter_source_roots(root, DEFERRED_SRC_ROOTS):
         for path in sorted(base.rglob("*")):
             if not path.is_file() or path.suffix not in DEFERRED_CODE_SUFFIXES:
                 continue

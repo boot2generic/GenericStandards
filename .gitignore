@@ -17,3 +17,4 @@ GEMINI.md
 !.env.example
 __pycache__/
 *.py[cod]
+qt_*

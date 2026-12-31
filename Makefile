@@ -12,6 +12,7 @@ test:
 	bash tests/test-hygiene.sh
 	bash tests/test-live-and-gate.sh
 	bash tests/test-guard-and-scaffold.sh
+	bash tests/test-audit-regressions.sh
 
 lint:
 	bash -n install.sh shared/*.sh tests/*.sh

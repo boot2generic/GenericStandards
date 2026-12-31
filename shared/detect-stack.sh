@@ -81,6 +81,25 @@ PY
   ' "$pkg_json" 2>/dev/null
 }
 
+pkg_script_is_check_mode() {
+  local pkg_json="$1" key="$2"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$pkg_json" "$key" <<'PY' 2>/dev/null
+import json, re, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        data = json.load(fh)
+    val = (data.get("scripts") or {}).get(sys.argv[2], "")
+    ok = isinstance(val, str) and bool(re.search(r"(?:--check\b|-c\b|--list-different\b|check\b)", val))
+    sys.exit(0 if ok else 1)
+except Exception:
+    sys.exit(1)
+PY
+    return $?
+  fi
+  return 1
+}
+
 FOUND=0
 
 scan_dir() {
@@ -145,7 +164,7 @@ scan_dir() {
     else js_typecheck="unavailable"; fi
 
     if has_pkg_script "$d/package.json" "format:check"; then js_format="$pm run format:check"
-    elif has_pkg_script "$d/package.json" format; then js_format="$pm run format"
+    elif has_pkg_script "$d/package.json" format && pkg_script_is_check_mode "$d/package.json" format; then js_format="$pm run format"
     else js_format="npx prettier --check ."; fi
 
     if has_pkg_script "$d/package.json" "format:fix"; then js_format_fix="$pm run format:fix"
@@ -192,7 +211,7 @@ scan_dir() {
     FOUND=1
     local cpp_lint cpp_fmt cpp_fmt_fix
     if command -v clang-tidy >/dev/null 2>&1 && [ -f "$d/compile_commands.json" ]; then
-      cpp_lint='clang-tidy -p . src/*.c* 2>/dev/null || cmake -S . -B .cmake-check'
+      cpp_lint='find src -maxdepth 3 -type f \( -name "*.c" -o -name "*.cc" -o -name "*.cpp" \) -exec clang-tidy -p . {} +'
     else
       cpp_lint="cmake -S . -B .cmake-check"
     fi
@@ -238,7 +257,9 @@ if [ "$FOUND" -eq 0 ]; then
     elif has_target fmt;  then M_FORMAT="make fmt"; M_FORMAT_FIX="make fmt"
     else M_FORMAT="unavailable"; M_FORMAT_FIX="unavailable"; fi
     if has_target test;   then M_TEST="make test";   else M_TEST="unavailable"; fi
-    if has_target build;  then M_BUILD="make build"; else M_BUILD="make"; fi
+    if has_target build;  then M_BUILD="make build"
+    elif has_target all;  then M_BUILD="make all"
+    else M_BUILD="unavailable"; fi
     emit "generic-make" "." \
       "unavailable" "$M_LINT" "unavailable" "$M_FORMAT" "$M_FORMAT_FIX" "$M_TEST" "$M_BUILD"
   elif find . -maxdepth 2 -type f -name '*.sh' -not -path './.git/*' -not -path './.standards/*' -not -path './.claude/*' -not -path './research/*' | grep -q .; then
@@ -247,7 +268,7 @@ if [ "$FOUND" -eq 0 ]; then
       SH_LINT="$SH_LINT && find . -maxdepth 2 -type f -name \"*.sh\" -not -path \"./.git/*\" -not -path \"./.standards/*\" -not -path \"./.claude/*\" -not -path \"./research/*\" -exec shellcheck {} +"
     fi
     if find ./tests -maxdepth 2 -type f -name 'test*.sh' 2>/dev/null | grep -q .; then
-      SH_TEST='for t in tests/test*.sh; do [ -f "$t" ] && bash "$t" || exit 1; done'
+      SH_TEST='find tests -maxdepth 2 -type f -name "test*.sh" | sort | while IFS= read -r t; do bash "$t" || exit 1; done'
     else
       SH_TEST="unavailable"
     fi

@@ -89,6 +89,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 def slugify(name: str) -> tuple[str, str]:
     """Return (kebab-slug, snake_pkg) derived from project name."""
     kebab = re.sub(r"[^a-zA-Z0-9]+", "-", name.strip().lower()).strip("-") or "app"
+    if kebab[0].isdigit():
+        kebab = f"app-{kebab}"
     snake = kebab.replace("-", "_")
     if snake[0].isdigit():
         snake = f"pkg_{snake}"
@@ -159,7 +161,7 @@ def python_files(slug: str, pkg: str) -> dict[str, str]:
     pyproject = (
         f'[project]\nname = "{slug}"\nversion = "0.1.0"\nrequires-python = ">=3.11"\ndependencies = []\n\n'
         '[dependency-groups]\ndev = ["ruff", "mypy", "pytest"]\n\n'
-        '[tool.ruff]\nline-length = 100\nextend-exclude = ["research"]\n\n'
+        '[tool.ruff]\nline-length = 100\nextend-exclude = ["research", ".standards"]\n\n'
         '[tool.ruff.lint]\nselect = ["E", "F", "I", "UP", "B", "PLR2004", "D", "ERA"]\n\n'
         '[tool.ruff.lint.pydocstyle]\nconvention = "google"\n\n'
         '[tool.ruff.lint.per-file-ignores]\n"tests/*" = ["D", "PLR2004"]\n\n'
@@ -289,9 +291,17 @@ def typescript_files(slug: str) -> dict[str, str]:
                 "format:fix": "prettier --write .",
                 "typecheck": "tsc --noEmit",
                 "test": "vitest run",
-                "build": "tsc",
+                "build": "tsc -p tsconfig.build.json",
             },
-            "devDependencies": {},
+            "devDependencies": {
+                "@eslint/js": "^9.17.0",
+                "@types/node": "^22.10.0",
+                "eslint": "^9.17.0",
+                "prettier": "^3.4.2",
+                "typescript": "^5.7.2",
+                "typescript-eslint": "^8.19.0",
+                "vitest": "^2.1.8",
+            },
         },
         indent=2,
     ) + "\n"
@@ -302,10 +312,22 @@ def typescript_files(slug: str) -> dict[str, str]:
                 "module": "ESNext",
                 "moduleResolution": "Bundler",
                 "strict": True,
-                "outDir": "dist",
-                "rootDir": "src",
+                "noEmit": True,
+                "types": ["node"],
             },
             "include": ["src", "tests"],
+        },
+        indent=2,
+    ) + "\n"
+    tsconfig_build = json.dumps(
+        {
+            "extends": "./tsconfig.json",
+            "compilerOptions": {
+                "noEmit": False,
+                "rootDir": "src",
+                "outDir": "dist",
+            },
+            "include": ["src"],
         },
         indent=2,
     ) + "\n"
@@ -313,7 +335,7 @@ def typescript_files(slug: str) -> dict[str, str]:
 import tseslint from "typescript-eslint";
 
 export default [
-  { ignores: ["dist/", "build/", "coverage/", "research/"] },
+  { ignores: ["dist/", "build/", "coverage/", "research/", ".standards/"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -352,6 +374,7 @@ export function logMessage(level: LogLevel, message: string, minLevel: LogLevel 
     return {
         "package.json": pkg_json,
         "tsconfig.json": tsconfig,
+        "tsconfig.build.json": tsconfig_build,
         "eslint.config.mjs": eslint_cfg,
         ".prettierrc": '{\n  "semi": true,\n  "singleQuote": false,\n  "printWidth": 100\n}\n',
         "src/logger.ts": logger_ts,
@@ -364,7 +387,7 @@ def go_files(slug: str) -> dict[str, str]:
     """Return Go scaffold using stdlib log/slog and --log-level."""
     return {
         "go.mod": f"module {slug}\n\ngo 1.23\n",
-        ".golangci.yml": "linters:\n  enable: [govet, staticcheck, errcheck, gofmt]\n",
+        ".golangci.yml": "version: \"2\"\nlinters:\n  enable: [govet, staticcheck, errcheck]\nformatters:\n  enable: [gofmt]\n",
         "internal/version/version.go": 'package version\n\n// Version is the semantic version stamped into build/<name>-<version>.\nconst Version = "0.1.0"\n',
         "internal/version/version_test.go": 'package version\n\nimport "testing"\n\nfunc TestVersionNonEmpty(t *testing.T) {\n\tif Version == "" {\n\t\tt.Fatal("Version must not be empty")\n\t}\n}\n',
         "internal/logsetup/logger.go": '''package logsetup
