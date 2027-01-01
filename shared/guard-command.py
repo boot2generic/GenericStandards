@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Multi-harness PreToolUse guard hook for general LLM coding agents.
 
-Mechanically enforces three core GenericStandards rules before tool execution:
+Mechanically enforces four core GenericStandards rules before tool execution:
   1. Never run mutating git commands, AI attribution overrides, or destructive
      shell footguns (rm -rf /, curl|sh).
   2. Never modify or delete existing test assertions without explicit user
@@ -11,6 +11,10 @@ Mechanically enforces three core GenericStandards rules before tool execution:
      hook/settings configurations, or human-only bypass sentinels, and require
      explicit user approval before weakening existing linter or type-checker
      configurations.
+  4. Resource & harness protection: block shell fork bombs, unbounded
+     'make -j' / '--jobs' worker storms, and detached 'nohup'/'setsid'/'disown'
+     background processes unless wrapped in safe-run.sh, live-runner.sh, or
+     systemd-run with MemoryMax=.
 
 Auto-detects harness payload format on stdin:
   - Antigravity / toolCall JSON (`toolCall` key): writes strict protojson
@@ -69,6 +73,12 @@ CURL_PIPE_SH_RE = re.compile(
     r"\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+(?:-[A-Za-z]+\s+)*)?(?:/[\w./-]+/)?(?:env\s+)?(?:ba|z|da|k|fi)?sh\b",
     re.IGNORECASE,
 )
+
+FORK_BOMB_RE = re.compile(
+    r"(?:^|[;&|()\s])([A-Za-z0-9_:.-]+)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&"
+)
+
+MAKE_SHORT_J_RE = re.compile(r"^-[ksBnqrRStwdeipv]*j(\d*)$")
 
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -454,6 +464,108 @@ def _check_segment_file_mutations(tokens: list[str], cwd: str) -> tuple[str, str
     return None
 
 
+def _skip_env_and_command(tokens: list[str]) -> list[str]:
+    """Strip leading env assignments and command/env/sudo wrappers without stripping nohup/setsid."""
+    out = list(tokens)
+    while out:
+        head = out[0]
+        if head in SHELL_REDIR_TOKENS:
+            out.pop(0)
+            if out:
+                out.pop(0)
+            continue
+        if ENV_ASSIGN_RE.match(head):
+            out.pop(0)
+            continue
+        base = os.path.basename(head)
+        if base == "command":
+            out.pop(0)
+            while out and out[0].startswith("-") and out[0] != "--":
+                out.pop(0)
+            if out and out[0] == "--":
+                out.pop(0)
+            continue
+        if base in {"env", "sudo", "nice", "stdbuf"}:
+            opts_with_arg = WRAPPER_OPTS_WITH_ARG[base]
+            out.pop(0)
+            while out and out[0].startswith("-") and out[0] != "--":
+                opt = out.pop(0)
+                if opt in opts_with_arg and out:
+                    out.pop(0)
+            if out and out[0] == "--":
+                out.pop(0)
+            while base == "env" and out and ENV_ASSIGN_RE.match(out[0]):
+                out.pop(0)
+            continue
+        break
+    return out
+
+
+def _segment_unbounded_detach_reason(seg_tokens: list[str]) -> str | None:
+    """Block disown and unbounded nohup/setsid background jobs unless resource-bounded."""
+    rest = _skip_env_and_command(seg_tokens)
+    if not rest:
+        return None
+    base = os.path.basename(rest[0])
+    if base == "disown":
+        return (
+            "Detached 'disown' background process blocked by GenericStandards "
+            "(orphaned jobs can exhaust host RAM/swap and freeze Claude/Antigravity; "
+            "run bounded tasks via safe-run.sh or live-runner.sh)."
+        )
+    if base not in {"nohup", "setsid"}:
+        return None
+
+    inner = rest[1:]
+    while inner and inner[0].startswith("-") and inner[0] != "--":
+        inner.pop(0)
+    if inner and inner[0] == "--":
+        inner.pop(0)
+    inner = _skip_env_and_command(inner)
+    if inner:
+        inner_exe = os.path.basename(inner[0])
+        if inner_exe in {"safe-run.sh", "live-runner.sh"}:
+            return None
+        if inner_exe == "systemd-run" and any("MemoryMax=" in tok for tok in inner[1:]):
+            return None
+    return (
+        f"Unbounded detached background command ('{base}') blocked by GenericStandards — "
+        "wrap heavy or long-running scripts in '.standards/shared/safe-run.sh --mem <SIZE> "
+        "--timeout <SEC> -- <cmd>' or 'live-runner.sh' so they cannot orphan or exhaust host RAM/swap."
+    )
+
+
+def _has_unbounded_make_jobs(tokens: list[str]) -> bool:
+    """Return True if make/gmake invokes -j or --jobs without a positive integer limit."""
+    if not tokens or os.path.basename(tokens[0]) not in {"make", "gmake"}:
+        return False
+    args = tokens[1:]
+    for idx, tok in enumerate(args):
+        if tok == "--":
+            break
+        if tok in {"-j", "--jobs"}:
+            nxt = args[idx + 1] if idx + 1 < len(args) else ""
+            if not nxt.isdigit() or int(nxt) < 1:
+                return True
+            continue
+        if tok.startswith("--jobs="):
+            val = tok.split("=", 1)[1]
+            if not val.isdigit() or int(val) < 1:
+                return True
+            continue
+        m = MAKE_SHORT_J_RE.match(tok)
+        if m:
+            digits = m.group(1)
+            if digits:
+                if int(digits) < 1:
+                    return True
+            else:
+                nxt = args[idx + 1] if idx + 1 < len(args) else ""
+                if not nxt.isdigit() or int(nxt) < 1:
+                    return True
+    return False
+
+
 def check_shell_command(cmd: str, cwd: str = ".", _depth: int = 0) -> tuple[str, str]:
     """Return (decision, reason) for a shell command string."""
     if _depth > 4:
@@ -462,6 +574,8 @@ def check_shell_command(cmd: str, cwd: str = ".", _depth: int = 0) -> tuple[str,
         return ("deny", "AI git attribution / author override blocked by GenericStandards.")
     if CURL_PIPE_SH_RE.search(cmd):
         return ("deny", "Unverified curl/wget pipe-to-shell blocked by GenericStandards.")
+    if FORK_BOMB_RE.search(cmd):
+        return ("deny", "Shell fork-bomb pattern blocked by GenericStandards.")
 
     # Inspect unquoted command substitutions $(...) and `...`
     for sub in _extract_cmd_substitutions(cmd):
@@ -472,6 +586,10 @@ def check_shell_command(cmd: str, cwd: str = ".", _depth: int = 0) -> tuple[str,
     pending_ask: tuple[str, str] | None = None
 
     for seg in _tokenize_segments(cmd):
+        detach_reason = _segment_unbounded_detach_reason(seg)
+        if detach_reason:
+            return ("deny", detach_reason)
+
         mut = _check_segment_file_mutations(seg, cwd)
         if mut:
             if mut[0] == "deny":
@@ -483,6 +601,13 @@ def check_shell_command(cmd: str, cwd: str = ".", _depth: int = 0) -> tuple[str,
             continue
         if _is_rm_root_command(tokens):
             return ("deny", "Destructive 'rm -rf' on root/home path blocked by GenericStandards.")
+        if _has_unbounded_make_jobs(tokens):
+            return (
+                "deny",
+                "Unbounded 'make -j' / '--jobs' (infinite parallel jobs) blocked by "
+                "GenericStandards — specify an explicit bounded worker count such as "
+                "'make -j4' to prevent host RAM/swap exhaustion.",
+            )
 
         exe = os.path.basename(tokens[0])
         if exe == "git":

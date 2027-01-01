@@ -22,9 +22,11 @@ never guess or shotgun-edit production code before proving the root cause.
 
 ## Phase 1 — Reproduce before touching `src/`
 
-- **Observe the failure first.** Run the failing test, CLI invocation, or minimal repro
-  command (use `.standards/shared/live-runner.sh run --name debug -- <cmd>` when a visible
-  Herdr/tmux surface helps the user watch the failure/TUI/service live).
+- **Observe the failure first (resource-bounded).** Run the failing test, CLI invocation,
+  or minimal repro command inside `.standards/shared/safe-run.sh --mem 1G --timeout 120 -- <cmd>`
+  (or `.standards/shared/live-runner.sh run --mem 1G --timeout 120 --name debug -- <cmd>`
+  when a visible Herdr/tmux surface helps watch the failure/TUI/service live) so reproducing
+  a memory leak, swap storm, or infinite loop cannot freeze the host harness.
 - **For external crash dumps / hardware bugs** where live repro isn't possible on the
   current host, extract exact failing frames, library versions, and state evidence from
   the log/core before proposing any edit.

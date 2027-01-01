@@ -33,13 +33,9 @@ You do not write the feature code yourself — the agents do.
 
 ## Before you start
 
-1. Read `.standards/shared/standards-digest.md` and `PLAN.md`. If there's no `PLAN.md`, tell
-   the user to run `project-plan` first. (Consult full `project-standards.md` only if
-   needed.)
-2. **Run `.standards/shared/detect-stack.sh` once** and record the resolved stack(s) and
-   commands in `.standards/shared/project-context.md`. Re-run it only if a manifest/lockfile
-   changes. The agents read `project-context.md` instead of each re-detecting or
-   re-exploring — keep it current as the project's conventions and key locations emerge.
+1. Read `.standards/shared/standards-digest.md` and `PLAN.md` (if missing, run `project-plan` first).
+2. Run `.standards/shared/detect-stack.sh` once and save commands in `.standards/shared/project-context.md`.
+3. Run `.standards/shared/safe-run.sh check` before spawning subagents; never exceed `RECOMMENDED_MAX_SUBAGENTS` (serialize when `ADMIT=no` or `<= 1`).
 
 ## Step 1 — Agree on checkpoints, models, and live visibility (ask the user)
 
@@ -178,9 +174,12 @@ individual later changes go through `project-update`, and ongoing health checks 
   files. Keep the prefix identical (same wording/order) so the cache actually hits.
 - Keep chunks small — if the coder reports a chunk ballooned, route it back to
   `tasking-agent` to split further.
-- **One validation path.** Objective validation happens exactly once per chunk, run by the
-  `testing-agent` (via `.standards/shared/run-gate.sh`). Do **not** also invoke
-  `project-maintain` yourself on the same chunk — that double-bills the gate.
+- **Subagent memory admission:** Before parallel fan-out or milestone stages, re-check
+  `.standards/shared/safe-run.sh check` and cap concurrent subagents to
+  `RECOMMENDED_MAX_SUBAGENTS` (run sequentially if `<= 1` or `ADMIT=no`).
+- **One validation path.** Objective validation runs once per chunk via `testing-agent`
+  (`.standards/shared/run-gate.sh`, which bounds each step via `safe-run.sh`). Do **not**
+  also invoke `project-maintain` yourself on the same chunk.
 - **Never run git**, and instruct nothing to. Version control is the user's.
 
 ## Output contract (mandatory final block)

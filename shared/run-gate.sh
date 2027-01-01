@@ -6,7 +6,7 @@
 # Optionally streams live into a visible Herdr/tmux tab or pane via live-runner.sh.
 #
 # Usage:
-#   run-gate.sh [--fast] [--fix-format] [--skip-install] [--live off|auto|tab|pane] [--name SLUG] [PROJECT_DIR]
+#   run-gate.sh [--fast] [--fix-format] [--skip-install] [--max-mem SIZE|auto|off] [--step-timeout SEC] [--live off|auto|tab|pane] [--name SLUG] [PROJECT_DIR]
 
 set -euo pipefail
 
@@ -15,6 +15,8 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FAST=0
 FIX_FORMAT=0
 SKIP_INSTALL=0
+MAX_MEM="${RUN_GATE_MAX_MEM:-auto}"
+STEP_TIMEOUT="${RUN_GATE_STEP_TIMEOUT:-600}"
 LIVE_MODE="off"
 LIVE_NAME="gate"
 PROJECT_DIR="."
@@ -29,6 +31,8 @@ while [ $# -gt 0 ]; do
     --fast)         FAST=1; shift ;;
     --fix-format)   FIX_FORMAT=1; shift ;;
     --skip-install) SKIP_INSTALL=1; shift ;;
+    --max-mem)      MAX_MEM="$2"; shift 2 ;;
+    --step-timeout) STEP_TIMEOUT="$2"; shift 2 ;;
     --live)         LIVE_MODE="$2"; shift 2 ;;
     --name)         LIVE_NAME="$2"; shift 2 ;;
     -h|--help)      usage 0 ;;
@@ -47,7 +51,7 @@ if [ "$LIVE_MODE" != "off" ] && [ -z "${RUN_GATE_INSIDE_LIVE:-}" ]; then
     if [ "$LIVE_MODE" = "pane" ]; then
       mode="pane"
     fi
-    fwd=("$SELF_DIR/run-gate.sh" --live off)
+    fwd=("$SELF_DIR/run-gate.sh" --live off --max-mem "$MAX_MEM" --step-timeout "$STEP_TIMEOUT")
     [ "$FAST" -eq 1 ] && fwd+=(--fast)
     [ "$FIX_FORMAT" -eq 1 ] && fwd+=(--fix-format)
     [ "$SKIP_INSTALL" -eq 1 ] && fwd+=(--skip-install)
@@ -86,7 +90,11 @@ run_step() {
   local out_file
   out_file="$(mktemp)"
   set +e
-  bash -c "$cmd" >"$out_file" 2>&1
+  if [ "$MAX_MEM" != "off" ] && [ -x "$SELF_DIR/safe-run.sh" ]; then
+    "$SELF_DIR/safe-run.sh" --force --mem "$MAX_MEM" --timeout "$STEP_TIMEOUT" -- bash -c "$cmd" >"$out_file" 2>&1
+  else
+    bash -c "$cmd" >"$out_file" 2>&1
+  fi
   local rc=$?
   set -e
   if [ "$rc" -eq 0 ]; then

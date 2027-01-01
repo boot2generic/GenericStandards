@@ -34,8 +34,11 @@ rather than re-listing commands, so validation behaves identically everywhere.
 Run the deterministic gate script directly rather than hand-rolling commands:
 
 ```sh
-# Standard full gate (headless)
+# Standard full gate (headless; each step bounded via safe-run.sh --max-mem auto)
 .standards/shared/run-gate.sh
+
+# Override per-step memory or timeout caps (use --max-mem off only if required)
+.standards/shared/run-gate.sh --max-mem 2G --step-timeout 300
 
 # Live visible gate in your active Herdr pane or tmux tab (non-focus-stealing)
 .standards/shared/run-gate.sh --live auto    # or --live tab | --live pane
@@ -45,14 +48,15 @@ Run the deterministic gate script directly rather than hand-rolling commands:
 ```
 
 `run-gate.sh` executes the full sequence in order across **every detected stack**
-(including polyglot subdirectories from `detect-stack.sh`):
+(including polyglot subdirectories from `detect-stack.sh`), wrapping each step in
+`safe-run.sh` (`MemoryMax`, `MemorySwapMax=0`, `TasksMax`, and orphan reaping):
 
 0. **Hygiene** — run `.standards/shared/check-hygiene.py` (blocks leaked secrets/keys,
    hardcoded personal `/home/<user>/` paths, AI attribution leaks, and unignored `.env`).
 1. **Install** — sync/install dependencies (`INSTALL`).
 2. **Format** — non-mutating check (`FORMAT`, e.g. `ruff format --check .`, `gofmt -l .`).
    Only run write mode (`FORMAT_FIX` / `--fix-format`) when the user asked to *fix* formatting.
-3. **Lint** — run the linter (`LINT`, including `check-python-standards.py` on Python).
+3. **Lint** — run the linter (`LINT`, including `check-python-standards.py` `PS100`–`PS115` on Python).
 4. **Type-check** — run the type-checker (`TYPECHECK`).
 5. **Test** — run the **entire test suite** (`TEST`). Always the whole suite, never a
    subset — running everything is the **regression check** that proves nothing else

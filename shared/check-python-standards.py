@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the suite's Python standards that ruff doesn't cover.
 
-Usage: check-python-standards.py [DIR]
+Usage: check-python-standards.py [--include-research] [DIR]
 
 Codes:
   PS100  file could not be parsed
@@ -28,6 +28,8 @@ Codes:
   PS114  unimplemented stub function (pass / ... / raise NotImplementedError
          outside @abstractmethod / @overload / Protocol / # noop) or vacuous
          test (pass / ... / assert True)
+  PS115  unbounded in-memory cache (@functools.cache / @lru_cache(maxsize=None))
+         — specify an explicit integer maxsize to prevent unbounded RAM growth
 
 A literal counts as "labeled" when it appears in an assignment to a name,
 a function-signature default, an f-string's static text, a dict key, an
@@ -78,12 +80,14 @@ STUB_EXEMPT_DECORATORS = {
     "abstractproperty", "overload",
 }
 STUB_IGNORE_MARKERS = ("# noop", "standards: ignore", "ps114: ignore")
+CACHE_IGNORE_MARKERS = ("standards: ignore", "ps115: ignore")
 
 
-def iter_python_files(root: Path):
+def iter_python_files(root: Path, include_research: bool = False):
+    skip = SKIP_DIRS - {"research"} if include_research else SKIP_DIRS
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root)
-        if any(part in SKIP_DIRS for part in rel.parts):
+        if any(part in skip for part in rel.parts):
             continue
         yield path, rel
 
@@ -740,6 +744,100 @@ def check_completeness_stubs(tree: ast.Module, rel: Path, lines: list[str], repo
         _check_prod_stubs(tree.body, lines, False, report)
 
 
+def _has_line_marker(
+    lines: list[str], start_line: int, end_line: int, markers: tuple[str, ...]
+) -> bool:
+    lo = max(0, start_line - 1)
+    hi = min(len(lines), end_line)
+    for line in lines[lo:hi]:
+        low = line.lower()
+        if any(marker in low for marker in markers):
+            return True
+    return False
+
+
+def _is_none_constant(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def check_unbounded_caches(tree: ast.Module, lines: list[str], report):
+    """PS115: flag unbounded functools.cache and lru_cache(maxsize=None)."""
+    functools_aliases = {"functools"}
+    imported_cache: set[str] = set()
+    imported_lru: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "functools":
+                    functools_aliases.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "functools":
+            for alias in node.names:
+                if alias.name == "cache":
+                    imported_cache.add(alias.asname or alias.name)
+                elif alias.name == "lru_cache":
+                    imported_lru.add(alias.asname or alias.name)
+
+    reported_lines: set[int] = set()
+
+    def _is_cache_ref(expr: ast.AST) -> bool:
+        if isinstance(expr, ast.Name) and expr.id in imported_cache:
+            return True
+        return (
+            isinstance(expr, ast.Attribute)
+            and isinstance(expr.value, ast.Name)
+            and expr.value.id in functools_aliases
+            and expr.attr == "cache"
+        )
+
+    def _is_lru_ref(expr: ast.AST) -> bool:
+        if isinstance(expr, ast.Name) and expr.id in imported_lru:
+            return True
+        return (
+            isinstance(expr, ast.Attribute)
+            and isinstance(expr.value, ast.Name)
+            and expr.value.id in functools_aliases
+            and expr.attr == "lru_cache"
+        )
+
+    def _inspect_expr(expr: ast.AST, lineno: int, end_line: int) -> None:
+        if lineno in reported_lines:
+            return
+        if _has_line_marker(lines, lineno, end_line, CACHE_IGNORE_MARKERS):
+            return
+        if _is_cache_ref(expr) or (isinstance(expr, ast.Call) and _is_cache_ref(expr.func)):
+            reported_lines.add(lineno)
+            report(
+                lineno,
+                "PS115",
+                "unbounded @functools.cache — use @functools.lru_cache("
+                "maxsize=MAX_CACHE_ENTRIES) with a finite integer bound",
+            )
+            return
+        if isinstance(expr, ast.Call) and _is_lru_ref(expr.func):
+            unbounded = False
+            if expr.args and _is_none_constant(expr.args[0]):
+                unbounded = True
+            for kw in expr.keywords:
+                if kw.arg == "maxsize" and _is_none_constant(kw.value):
+                    unbounded = True
+            if unbounded:
+                reported_lines.add(lineno)
+                report(
+                    lineno,
+                    "PS115",
+                    "unbounded lru_cache(maxsize=None) — pass a finite integer "
+                    "maxsize constant to prevent OOM",
+                )
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                _inspect_expr(dec, dec.lineno, node.lineno)
+        elif isinstance(node, ast.Call):
+            end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
+            _inspect_expr(node, node.lineno, end_ln)
+
+
 def check_file(path: Path, rel: Path, violations: list):
     def report(lineno: int, code: str, message: str):
         violations.append(f"{rel}:{lineno}: {code} {message}")
@@ -769,17 +867,32 @@ def check_file(path: Path, rel: Path, violations: list):
         check_function_size(tree, report)
         check_subprocess_safety(tree, report)
         check_unsafe_apis(tree, report)
+        check_unbounded_caches(tree, source_lines, report)
 
 
 def main() -> int:
-    root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+    include_research = False
+    target_arg = "."
+    for arg in sys.argv[1:]:
+        if arg == "--include-research":
+            include_research = True
+        elif arg in {"-h", "--help"}:
+            print("Usage: check-python-standards.py [--include-research] [DIR]")
+            return 0
+        elif arg.startswith("-"):
+            print(f"check-python-standards: unknown option: {arg}", file=sys.stderr)
+            return 2
+        else:
+            target_arg = arg
+
+    root = Path(target_arg).resolve()
     if not root.is_dir():
         print(f"check-python-standards: not a directory: {root}", file=sys.stderr)
         return 2
 
     violations: list = []
     checked = 0
-    for path, rel in iter_python_files(root):
+    for path, rel in iter_python_files(root, include_research=include_research):
         checked += 1
         check_file(path, rel, violations)
 

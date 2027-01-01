@@ -14,6 +14,8 @@ test:
 	bash tests/test-guard-and-scaffold.sh
 	bash tests/test-audit-regressions.sh
 	bash tests/test-ci-parity.sh
+	bash tests/test-telemetry-only.sh
+	bash tests/test-resource-safety.sh
 
 lint:
 	bash -n install.sh shared/*.sh tests/*.sh
@@ -25,5 +27,5 @@ lint:
 	    echo "ERROR: shellcheck is required for make lint (install via apt or nix profile install nixpkgs#shellcheck)" >&2; \
 	    exit 1; \
 	  fi; \
-	  "$$SC" -S warning install.sh shared/*.sh tests/test-audit-regressions.sh tests/test-ci-parity.sh && \
+	  "$$SC" -S warning install.sh shared/*.sh tests/test-audit-regressions.sh tests/test-ci-parity.sh tests/test-telemetry-only.sh tests/test-resource-safety.sh && \
 	  "$$SC" -S error tests/*.sh

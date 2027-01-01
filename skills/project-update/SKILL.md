@@ -65,6 +65,10 @@ Find where this belongs in the existing code:
   weaken linter/type configs, or modify/break adjacent features outside scope just to
   force a pass. Creative algorithms and cleaner internal design that faithfully fulfill
   the user's intent are encouraged.
+- **Resource & memory safety:** Stream or chunk large files, bound caches with finite
+  integer `maxsize` (`PS115`), cap worker pools (`<= min(4, nproc)`), never detach
+  unbounded `nohup`/`disown` jobs, and wrap heavy local test or script runs in
+  `.standards/shared/safe-run.sh --mem auto --timeout 300 -- <cmd>`.
 - Don't break existing public interfaces unless that's the explicit intent; if you must,
   call it out.
 

@@ -43,9 +43,9 @@ Keep `README.md` short: one-paragraph summary, quickstart commands, build artifa
 - **File naming:** Use `kebab-case` for directories and files unless the language requires another style (Python `snake_case`, lowercase Go packages). Mirror `tests/` paths to `src/`.
 - **Match existing repositories:** Mirror established codebase conventions instead of reformatting unrelated code.
 
-## Python Standards (`PS100`–`PS114`)
+## Python Standards (`PS100`–`PS115`)
 
-`check-python-standards.py` enforces these rules alongside `ruff` (`PLR2004`, `D`, `ERA`). `PS104`–`PS113` are skipped under `tests/`, `PS114` checks both production stubs and vacuous tests, and `research/` is exempt.
+`check-python-standards.py` enforces these rules alongside `ruff` (`PLR2004`, `D`, `ERA`). `PS104`–`PS113` and `PS115` are skipped under `tests/`, `PS114` checks both production stubs and vacuous tests, and `research/` is exempt unless `--include-research` is passed.
 
 | Code | Rule |
 |---|---|
@@ -64,6 +64,7 @@ Keep `README.md` short: one-paragraph summary, quickstart commands, build artifa
 | `PS112` | Pass argv arrays (`shell=False`) and explicit `timeout=` to `subprocess` calls. |
 | `PS113` | Avoid unsafe deserialization and temp APIs (`pickle.load/loads`, `tempfile.mktemp`, `yaml.load` without `SafeLoader`). |
 | `PS114` | Ban unimplemented stub functions (`pass`, `...`, `raise NotImplementedError` outside `@abstractmethod`/`@overload`/`Protocol`/`# noop`) and vacuous tests (`pass`, `...`, `assert True`). |
+| `PS115` | Ban unbounded in-memory caches (`@functools.cache` and `lru_cache(maxsize=None)`); require a finite integer `maxsize` constant to prevent OOM. |
 
 ## Documentation, STE, and Comments
 
@@ -80,6 +81,15 @@ Keep `README.md` short: one-paragraph summary, quickstart commands, build artifa
 - **Isolated research (`RS102`–`RS103`):** Place spikes under `research/<topic-slug>/` with mandatory `findings.md` (`Question`, `Method`, `Results`, `Recommendation`) and supporting `artifacts/`. Research code is gate-exempt and must never be imported by `src/`, `cmd/`, `internal/`, or `lib/`.
 - **No deferred-work markers (`RS105`):** Do not leave dangling `# TODO`, `// FIXME`, `/* HACK */`, or `XXX` comments in production source; finish the fix or track planned tasks in `PLAN.md`.
 - **No blanket suppressions (`RS106`):** Do not disable linters or type-checkers wholesale (`# ruff: noqa`, bare `# noqa`, bare `# type: ignore`, `@ts-ignore`, `@ts-nocheck`, `/* eslint-disable */`, `#![allow(warnings)]`) in production source.
+
+## Resource & Harness Safety (Anti-OOM / Anti-Freeze)
+
+Protect active LLM harnesses (`claude`, `agy`, Herdr, `tmux`) and the host OS from memory exhaustion, swap-in thrashing, and orphaned background processes.
+
+- **Bounded execution (`safe-run.sh`):** Run heavy scripts, sweeps, fuzzers, benchmarks, crash reproducers, and untrusted inputs via `.standards/shared/safe-run.sh --mem <SIZE|auto> --timeout <SEC> -- <cmd>`. Under systemd cgroup v2, it enforces physical `MemoryMax`, `MemorySwapMax=0` (preventing swap thrash), `TasksMax`, and deterministic orphan reaping of `setsid()`/backgrounded descendants on exit.
+- **Subagent & parallel fan-out admission:** Before spawning parallel subagents or memory-heavy builds, run `.standards/shared/safe-run.sh check`. Never exceed `RECOMMENDED_MAX_SUBAGENTS`; serialize (`1` agent or inline execution) when `ADMIT=no` or `RECOMMENDED_MAX_SUBAGENTS <= 1`.
+- **Memory-safe code patterns:** Stream or chunk large files and corpora instead of slurping them into RAM, enforce finite integer bounds on caches (`PS115`) and queues, cap worker pools (`<= min(4, nproc)`), and pass explicit integer job counts (`make -j4`). Never detach unbounded jobs with `nohup`, `setsid`, or `disown`.
+- **Validation gate defaults:** `run-gate.sh` wraps every step in `safe-run.sh` (`--max-mem auto`, `--step-timeout 600`; override with `--max-mem SIZE|off` and `--step-timeout SEC`).
 
 ## Validation Gate and Live Execution
 
@@ -101,7 +111,7 @@ Run `.standards/shared/run-gate.sh` to validate every detected stack (including 
 ## Security, Hygiene, and Tooling Isolation
 
 - **Hygiene (`HG101`–`HG104`):** `check-hygiene.py` fails on secrets/keys (`HG101`), personal `/home/<user>/` paths (`HG102`), unnegated AI attribution (`HG103`), and unignored `.env` files (`HG104`).
-- **PreToolUse guard (`guard-command.py`):** Blocks mutating Git commands, AI attribution overrides, `curl|sh`, `rm -rf /`, and unapproved edits to existing tests before execution.
+- **PreToolUse guard (`guard-command.py`):** Blocks mutating Git commands, AI attribution overrides, `curl|sh`, `rm -rf /`, fork bombs, unbounded `make -j`, unwrapped `nohup`/`setsid`/`disown` jobs, and unapproved edits to existing tests before execution.
 - **Shell and CI security:** Shell scripts use `set -euo pipefail`, safe `mktemp`, zero `eval`, and pass `bash -n` plus `shellcheck`. GitHub Actions workflows set `permissions: contents: read` and pin actions to 40-char SHAs.
 - **Security fixes:** Close security findings while preserving intended functionality, confirm closure by re-testing, and lock fixes in with tests.
 - **Multi-AI portability:** Use canonical model aliases (`opus`, `sonnet`, `inherit`) across subagents so local LLMs, `AGENTS.md` harnesses, and Antigravity (`agy`) work consistently.

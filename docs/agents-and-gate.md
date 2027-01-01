@@ -30,10 +30,10 @@ The script emits blank-line-separated blocks with 9 deterministic keys: `STACK`,
 
 ## Validation Gate (`run-gate.sh`)
 
-`shared/run-gate.sh` executes the single shared validation pipeline across every detected stack.
+`shared/run-gate.sh` executes the single shared validation pipeline across every detected stack, wrapping every step in `safe-run.sh` by default.
 
 ```sh
-.standards/shared/run-gate.sh [--fast] [--fix-format] [--skip-install] [--live off|auto|tab|pane] [--name SLUG] [PROJECT_DIR]
+.standards/shared/run-gate.sh [--fast] [--fix-format] [--skip-install] [--max-mem SIZE|auto|off] [--step-timeout SEC] [--live off|auto|tab|pane] [--name SLUG] [PROJECT_DIR]
 ```
 
 | Flag | Effect |
@@ -41,8 +41,22 @@ The script emits blank-line-separated blocks with 9 deterministic keys: `STACK`,
 | `--fast` | Skip `install` and `build` steps for rapid local iteration. |
 | `--fix-format` | Run `FORMAT_FIX` instead of the non-mutating `FORMAT` check. |
 | `--skip-install` | Skip dependency installation while keeping `build` enabled. |
+| `--max-mem SIZE` | Per-step physical RAM ceiling via `safe-run.sh` (default: `auto`, `<= 4096M`; `off` disables wrapping). |
+| `--step-timeout SEC` | Per-step wall-clock timeout in seconds (default: `600`). |
 | `--live MODE` | Stream gate execution in a visible terminal via `live-runner.sh` (`off`, `auto`, `tab`, or `pane`). |
 | `--name SLUG` | Set the reusable tab or pane label when `--live` is enabled (default: `gate`). |
+
+### Bounded Execution and Admission (`safe-run.sh`)
+
+Run `shared/safe-run.sh` before spawning subagents or executing heavy scripts so runaway jobs never exhaust swap or freeze the LLM harness.
+
+```sh
+.standards/shared/safe-run.sh check
+.standards/shared/safe-run.sh --mem 2G --timeout 600 -- <cmd...>
+```
+
+- `check` reads host memory, swap, and Linux PSI (`full avg10`), reserves `>= 20%` RAM for the OS and harness, and prints `ADMIT`, `SAFE_MEM_CAP_MB`, `RECOMMENDED_MAX_SUBAGENTS`, and `RECOMMENDED_JOBS` (exits `75` when `ADMIT=no`).
+- `exec` runs commands inside a transient `systemd-run --user --scope` cgroup (`MemoryMax`, `MemorySwapMax=0`, `TasksMax`, `RuntimeMaxSec`) with automatic orphan reaping on exit, falling back to process-group `timeout` + `prlimit`/`ulimit` on non-systemd hosts.
 
 ### 9-Stage Gate Sequence
 
@@ -50,7 +64,7 @@ The script emits blank-line-separated blocks with 9 deterministic keys: `STACK`,
 2. **repo-std** — Run `check-repo-standards.py .` across repository artifacts (`RS101`–`RS106`).
 3. **install** — Install dependencies for each detected stack (skipped with `--fast` or `--skip-install`).
 4. **format** — Run non-mutating format check (or `FORMAT_FIX` with `--fix-format`).
-5. **lint** — Run stack linters (for Python, includes `check-python-standards.py` `PS100`–`PS114` and `ruff`).
+5. **lint** — Run stack linters (for Python, includes `check-python-standards.py` `PS100`–`PS115` and `ruff`).
 6. **type-check** — Run static type checking (`mypy`, `tsc`, etc.).
 7. **test** — Run the full automated test suite (never a partial subset).
 8. **build** — Build versioned deliverables into `build/` (skipped with `--fast`).
@@ -99,3 +113,4 @@ The gate exits `0` (`OVERALL: PASS`) only when every applicable step across ever
 | `PS112` | Use `shell=False` and an explicit `timeout=` on `subprocess` calls. |
 | `PS113` | Avoid unsafe APIs (`pickle.load/loads`, `tempfile.mktemp`, `yaml.load` without `SafeLoader`). |
 | `PS114` | Ban unimplemented stub functions (`pass`, `...`, `raise NotImplementedError` outside `@abstractmethod`/`@overload`/`Protocol`/`# noop`) and vacuous tests (`pass`, `...`, `assert True`). |
+| `PS115` | Ban unbounded in-memory caches (`@functools.cache` and `lru_cache(maxsize=None)`); require a finite integer `maxsize`. Pass `--include-research` to scan `research/` scripts too. |

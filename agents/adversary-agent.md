@@ -49,10 +49,12 @@ wrong thing:
    Creative assumption-breaking, unexpected inputs, and chaining edge cases against this
    project's local target **are** your mission (distinct from app-dev no-cheat rules).
    Always report evidence honestly (`CONFIRMED: yes — observed` vs. `theoretical`), never
-   fabricate a PoC, and confirm what genuinely happens. For live CLI/TUI/service PoC
-   reproductions when a visible Herdr pane or tmux session is active, run via
-   `.standards/shared/live-runner.sh run --name security -- <cmd>` so the user can observe
-   the reproduction and re-test confirmation live.
+   fabricate a PoC, and confirm what genuinely happens. **Contain every DoS, oversized-payload,
+   fuzz, or resource-exhaustion PoC inside**
+   `.standards/shared/safe-run.sh --mem 512M --timeout 60 -- <cmd>` (or
+   `.standards/shared/live-runner.sh run --mem 512M --timeout 60 --name security -- <cmd>`
+   when a visible Herdr/tmux surface is active) so probes never starve or swap-thrash the
+   host VM or LLM harness.
 3. Rate each finding by **severity** and give a concrete **abuse scenario** and the
    **impact** (what harm results).
 4. Where it helps the fixer, suggest a **permanent, security-by-design remediation

@@ -24,12 +24,16 @@
 #   --focus              Focus the new tab/pane (default: non-focus-stealing)
 #   --wait-pattern RE    (start) Poll until rendered screen matches extended regex RE
 #   --wait-timeout SEC   (start) Timeout in seconds for --wait-pattern (default: 10)
+#   --mem SIZE|auto      (run) Wrap payload in safe-run.sh with MemoryMax=SIZE, SwapMax=0
+#   --timeout SEC        (run) Wrap payload in safe-run.sh with wall-clock timeout SEC
 #   --tmux-socket NAME   Target a specific tmux server (-L NAME), useful for tests
 
 set -euo pipefail
 
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 usage() {
-  sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -205,6 +209,8 @@ cmd_run() {
   local keep=0
   local focus=0
   local sock=""
+  local mem_cap="${LIVE_RUNNER_MEM:-}"
+  local run_timeout="${LIVE_RUNNER_TIMEOUT:-}"
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -216,6 +222,8 @@ cmd_run() {
       --hold-on-fail) hold_fail="$2"; shift 2 ;;
       --keep)         keep=1; shift ;;
       --focus)        focus=1; shift ;;
+      --mem)          mem_cap="$2"; shift 2 ;;
+      --timeout)      run_timeout="$2"; shift 2 ;;
       --tmux-socket)  sock="$2"; shift 2 ;;
       --)             shift; break ;;
       -h|--help)      usage 0 ;;
@@ -227,6 +235,17 @@ cmd_run() {
   if [ $# -eq 0 ]; then
     echo "live-runner: missing command (usage: live-runner.sh run [opts] -- <cmd...>)" >&2
     exit 2
+  fi
+
+  local -a run_cmd=("$@")
+  if { [ -n "$mem_cap" ] || [ -n "$run_timeout" ]; } && [ -x "$SELF_DIR/safe-run.sh" ]; then
+    local -a bounded=("$SELF_DIR/safe-run.sh" --mem "${mem_cap:-auto}")
+    if [ -n "$run_timeout" ]; then
+      validate_uint "$run_timeout" "--timeout"
+      bounded+=(--timeout "$run_timeout")
+    fi
+    bounded+=(-- "${run_cmd[@]}")
+    run_cmd=("${bounded[@]}")
   fi
 
   slug="$(sanitize_slug "$slug")"
@@ -241,7 +260,7 @@ cmd_run() {
 
   case "$surface" in
     tmux)
-      write_payload "$payload" "$state_dir" "$slug" "$surface" "$mode" "$cwd" 0 "$@"
+      write_payload "$payload" "$state_dir" "$slug" "$surface" "$mode" "$cwd" 0 "${run_cmd[@]}"
       local -a tcmd=(tmux)
       if [ -n "$sock" ]; then
         tcmd+=(-L "$sock")
@@ -313,7 +332,7 @@ cmd_run() {
       ;;
 
     herdr-app)
-      write_payload "$payload" "$state_dir" "$slug" "$surface" "$mode" "$cwd" 1 "$@"
+      write_payload "$payload" "$state_dir" "$slug" "$surface" "$mode" "$cwd" 1 "${run_cmd[@]}"
       local focus_bool="false"
       if [ "$focus" -eq 1 ]; then
         focus_bool="true"
@@ -347,7 +366,7 @@ cmd_run() {
       ;;
 
     hc)
-      write_payload "$payload" "$state_dir" "$slug" "$surface" "$mode" "$cwd" 0 "$@"
+      write_payload "$payload" "$state_dir" "$slug" "$surface" "$mode" "$cwd" 0 "${run_cmd[@]}"
       local term_name="live-${slug}"
       hc rm "$term_name" >/dev/null 2>&1 || true
       hc run --bg --outlive-parent --name "$term_name" --cwd "$cwd" "$payload" >/dev/null
@@ -374,7 +393,7 @@ cmd_run() {
       ;;
 
     headless|*)
-      write_payload "$payload" "$state_dir" "$slug" "headless" "inline" "$cwd" 0 "$@"
+      write_payload "$payload" "$state_dir" "$slug" "headless" "inline" "$cwd" 0 "${run_cmd[@]}"
       bash "$payload"
       return $?
       ;;

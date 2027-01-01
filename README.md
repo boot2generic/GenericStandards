@@ -23,6 +23,9 @@ Run `install.sh` from this repository to install the suite into a project or use
 # Install globally for every detected agent (Antigravity, Claude Code, Codex, OpenCode, Cursor, ~/.agents)
 ./install.sh --user --force
 
+# Install globally with telemetry disabled while keeping WebFetch/WebSearch enabled
+./install.sh --user --telemetry-only --force
+
 # Install globally with offline privacy controls (DO_NOT_TRACK and WebFetch/WebSearch deny)
 ./install.sh --user --no-telemetry --force
 
@@ -49,7 +52,8 @@ Run `install.sh` from this repository to install the suite into a project or use
 
 - **Boil the lake, flag the ocean:** Align upfront in `project-plan`, deliver 100% of the bounded task permanently (`RS105`, `PS114`), and flag unrelated platform rewrites as separate scope.
 - **No-cheat & intent integrity:** Honor original product intent without gaming tests, weakening gate configs, or adding blanket suppressions (`RS106`); security research remains free to break target assumptions locally.
-- **Single validation path:** Run `shared/run-gate.sh` to execute hygiene, repository standards, and every stack check identically across all agents.
+- **Single validation path:** Run `shared/run-gate.sh` to execute hygiene, repository standards, and every stack check identically across all agents (each step bounded via `shared/safe-run.sh`).
+- **Resource & harness safety:** Run heavy scripts via `shared/safe-run.sh` (cgroup v2 `MemoryMax`, `MemorySwapMax=0`, automatic orphan reaping), check `safe-run.sh check` before spawning subagents, and bound Python caches (`PS115`).
 - **Deterministic stack detection:** Run `shared/detect-stack.sh` instead of guessing project build or test commands.
 - **Protected regression suite:** Add tests for new features. Never edit or delete existing tests without explicit user approval.
 - **Strict Git boundary:** Never run mutating Git commands from an agent. Version control belongs solely to the user.

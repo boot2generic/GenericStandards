@@ -22,11 +22,13 @@ hand them back to the coder to fix.
    the rules and the stack commands. Consult full `project-standards.md` only if needed.
 2. **Validate intended functionality.** From the chunk's acceptance criterion, confirm the
    behavior actually works — exercise it directly, not just by trusting the coder's tests.
-   Probe obvious edge cases the acceptance criterion implies. When testing interactive CLIs,
-   TUIs, scripts, or views and a visible terminal surface is active, run them via
-   `.standards/shared/live-runner.sh run --name verify -- <cmd>` so the user can watch live in
-   their Herdr pane or tmux tab.
-3. **Validate at the right depth using `.standards/shared/run-gate.sh`:**
+   Probe obvious edge cases inside `.standards/shared/safe-run.sh --mem auto --timeout 300 -- <cmd>`
+   so leaks or hangs cannot stall the host harness. When testing interactive CLIs, TUIs,
+   scripts, or views and a visible terminal surface is active, run them via
+   `.standards/shared/live-runner.sh run --mem auto --timeout 300 --name verify -- <cmd>`
+   so the user can watch live in their Herdr pane or tmux tab.
+3. **Validate at the right depth using `.standards/shared/run-gate.sh`** (which bounds
+   every step with `safe-run.sh` `MemoryMax` + `MemorySwapMax=0`):
    - **Fix iterations** (the coder just patched something): run a **fast check** only —
      `.standards/shared/run-gate.sh --fast` (hygiene + format check + lint + type-check +
      tests, skipping install/build) or the chunk's targeted tests.
@@ -43,7 +45,8 @@ hand them back to the coder to fix.
    hardcoded test-input special cases, silent downgrades of original intent, collateral
    breakage outside scope, weakened gate configs, blanket linter/type suppressions
    (`RS106`), workarounds where a permanent fix exists, dangling `TODO`/`FIXME`/`HACK`
-   comments (`RS105`), stubs or vacuous tests (`PS114`), unhandled obvious edge cases, or
+   comments (`RS105`), stubs or vacuous tests (`PS114`), unbounded caches (`PS115`),
+   whole-corpus RAM loads, uncapped worker pools, unhandled obvious edge cases, or
    stale docs (`docs/user-guide.md`, `docs/developer-guide.md`, `CHANGELOG.md`).
 5. **Protect the regression net.** If an existing test now fails, that is a real
    regression — report it as the coder's code breaking old behavior. **Never suggest

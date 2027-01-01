@@ -39,6 +39,8 @@ By default (`--targets auto`), the installer configures core targets (`standards
 | `--targets LIST` | Choose `auto` (default), `all`, or a comma-separated subset of target names from the table above. |
 | `--no-telemetry` | Merge offline privacy environment variables and deny `WebFetch` and `WebSearch` in `settings.json`. |
 | `--local-llm` | Alias of `--no-telemetry` for offline local-LLM setups. |
+| `--telemetry-only` | Merge privacy environment variables while removing `WebFetch` and `WebSearch` from `permissions.deny`. |
+| `--allow-web` | Remove `WebFetch` and `WebSearch` from `permissions.deny` in `settings.json`. |
 | `--no-hooks` | Skip registering the `guard-command.py` `PreToolUse` hook in `settings.json` and `hooks.json`. |
 | `--force` | Overwrite existing suite-owned files without interactive confirmation prompts. |
 | `--dry-run` | Print planned operations without creating, modifying, or deleting any file. |
@@ -75,5 +77,6 @@ The installer updates `settings.json` atomically while preserving existing keys 
 | `includeCoAuthoredBy` | `false` (no AI authorship trailers) |
 | `attribution` | `{"commit": "", "pr": ""}` (no automatic AI credit lines) |
 | `hooks.PreToolUse` | Deduplicated `guard-command.py` entry matching `Bash|Edit|MultiEdit|Write` (unless `--no-hooks`) |
-| `env` (`--no-telemetry`) | Sets `DO_NOT_TRACK=1`, `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1`, `DISABLE_GROWTHBOOK=1`, `DISABLE_BUG_COMMAND=1`, `DISABLE_FEEDBACK_COMMAND=1`, and `DISABLE_INSTALLATION_CHECKS=1` |
-| `permissions.deny` (`--no-telemetry`) | Adds `WebFetch` and `WebSearch` |
+| `env` (`--no-telemetry` / `--telemetry-only`) | Sets `DO_NOT_TRACK=1`, `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`, `DISABLE_UPDATES=1`, `DISABLE_GROWTHBOOK=1`, `DISABLE_BUG_COMMAND=1`, `DISABLE_FEEDBACK_COMMAND=1`, and `DISABLE_INSTALLATION_CHECKS=1` |
+| `permissions.deny` (`--no-telemetry`) | Adds `WebFetch` and `WebSearch` (unless `--allow-web` is set) |
+| `permissions.deny` (`--telemetry-only` / `--allow-web`) | Removes `WebFetch` and `WebSearch` while keeping unrelated deny entries |

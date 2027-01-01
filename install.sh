@@ -12,7 +12,7 @@
 #   agents/  : tasking-agent, coder-agent, testing-agent, user-agent, adversary-agent
 #   shared/  : detect-stack.sh, check-python-standards.py, check-hygiene.py,
 #              check-repo-standards.py, guard-command.py, scaffold-project.py,
-#              live-runner.sh, run-gate.sh, stack-detection.md,
+#              live-runner.sh, safe-run.sh, run-gate.sh, stack-detection.md,
 #              project-standards.md, standards-digest.md,
 #              project-context.md (template; never overwritten)
 #   settings : sets "includeCoAuthoredBy": false, "attribution": {"commit":"","pr":""},
@@ -31,6 +31,8 @@
 #                     standards,agents-md,agy,claude,codex,opencode,cursor,agents-dir
 #   --no-telemetry    Also merge generic offline/privacy env kill-switches and
 #   --local-llm       WebFetch/WebSearch deny into settings.json (alias of --no-telemetry).
+#   --telemetry-only  Merge privacy/telemetry env kill-switches while allowing WebFetch/WebSearch.
+#   --allow-web       Remove WebFetch and WebSearch from permissions.deny in settings.json.
 #   --no-hooks        Skip installing PreToolUse safety hooks (guard-command.py).
 #   --force           Overwrite suite-owned components without prompting (backed up first).
 #   --dry-run         Show what would happen without changing anything.
@@ -62,6 +64,7 @@ SHARED_FILES=(
   guard-command.py
   scaffold-project.py
   live-runner.sh
+  safe-run.sh
   run-gate.sh
   stack-detection.md
   project-standards.md
@@ -76,6 +79,7 @@ EXEC_SHARED=(
   guard-command.py
   scaffold-project.py
   live-runner.sh
+  safe-run.sh
   run-gate.sh
 )
 CONTEXT_FILE="project-context.md"
@@ -88,11 +92,12 @@ MODE="project"
 PROJECT_DIR="$(pwd)"
 TARGETS_CSV="auto"
 NO_TELEMETRY=0
+ALLOW_WEB=0
 ENABLE_HOOKS=1
 FORCE=0
 DRY_RUN=0
 
-usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -105,6 +110,8 @@ while [ $# -gt 0 ]; do
       fi
       TARGETS_CSV="$2"; shift 2 ;;
     --no-telemetry|--local-llm) NO_TELEMETRY=1; shift ;;
+    --telemetry-only) NO_TELEMETRY=1; ALLOW_WEB=1; shift ;;
+    --allow-web)    ALLOW_WEB=1; shift ;;
     --no-hooks)     ENABLE_HOOKS=0; shift ;;
     --force)        FORCE=1; shift ;;
     --dry-run)      DRY_RUN=1; shift ;;
@@ -282,7 +289,13 @@ merge_settings_json() {
   if [ "$DRY_RUN" = 1 ]; then
     say "  [dry-run] merge includeCoAuthoredBy=false and attribution={commit:\"\",pr:\"\"} into $settings_path"
     [ "$ENABLE_HOOKS" = 1 ] && say "  [dry-run] merge PreToolUse guard hook into $settings_path"
-    [ "$NO_TELEMETRY" = 1 ] && say "  [dry-run] merge offline/local-LLM privacy env + WebFetch/WebSearch deny into $settings_path"
+    if [ "$NO_TELEMETRY" = 1 ] && [ "$ALLOW_WEB" = 1 ]; then
+      say "  [dry-run] merge telemetry-only privacy env and allow WebFetch/WebSearch in $settings_path"
+    elif [ "$NO_TELEMETRY" = 1 ]; then
+      say "  [dry-run] merge offline/local-LLM privacy env + WebFetch/WebSearch deny into $settings_path"
+    elif [ "$ALLOW_WEB" = 1 ]; then
+      say "  [dry-run] allow WebFetch/WebSearch in $settings_path"
+    fi
     return 0
   fi
 
@@ -293,7 +306,7 @@ merge_settings_json() {
   fi
 
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$settings_path" "$NO_TELEMETRY" "$ENABLE_HOOKS" "$guard_cmd" <<'PY'
+    python3 - "$settings_path" "$NO_TELEMETRY" "$ENABLE_HOOKS" "$guard_cmd" "$ALLOW_WEB" <<'PY'
 import json
 import os
 import stat
@@ -305,6 +318,7 @@ path = Path(sys.argv[1])
 no_telemetry = sys.argv[2] == "1"
 enable_hooks = sys.argv[3] == "1"
 guard_cmd = sys.argv[4]
+allow_web = sys.argv[5] == "1"
 
 existing_mode = 0o600
 data = {}
@@ -363,10 +377,19 @@ if no_telemetry:
         "DISABLE_INSTALLATION_CHECKS": "1",
         "DO_NOT_TRACK": "1",
     })
-    perms = data.setdefault("permissions", {})
-    deny = set(perms.get("deny", []))
-    deny.update(["WebFetch", "WebSearch"])
-    perms["deny"] = sorted(deny)
+    if not allow_web:
+        perms = data.setdefault("permissions", {})
+        deny = set(perms.get("deny", []))
+        deny.update(["WebFetch", "WebSearch"])
+        perms["deny"] = sorted(deny)
+
+if allow_web:
+    perms = data.get("permissions")
+    if isinstance(perms, dict) and isinstance(perms.get("deny"), list):
+        deny = set(perms.get("deny", []))
+        deny.discard("WebFetch")
+        deny.discard("WebSearch")
+        perms["deny"] = sorted(deny)
 
 path.parent.mkdir(parents=True, exist_ok=True)
 fd, tmp_name = tempfile.mkstemp(prefix=".settings.", dir=str(path.parent))
@@ -430,6 +453,7 @@ block = (
     f"{digest}\n\n"
     "### Suite Commands\n"
     f"- Full validation gate: `{cmd_prefix}/run-gate.sh [--live tab|pane|auto]`\n"
+    f"- Bounded anti-OOM runner & admission check: `{cmd_prefix}/safe-run.sh [--mem 2G --timeout 600 -- <cmd> | check]`\n"
     f"- Live visible test/view runner (Herdr/tmux): `{cmd_prefix}/live-runner.sh run --name <slug> -- <cmd>`\n"
     f"- Stack detection: `{cmd_prefix}/detect-stack.sh`\n"
     f"- Hygiene check: `python3 {cmd_prefix}/check-hygiene.py .`\n"
@@ -502,7 +526,16 @@ if has_target standards; then
     GUARD_CMD="python3 .standards/shared/guard-command.py"
   fi
   say ""
-  say "Settings (human-only attribution$([ "$ENABLE_HOOKS" = 1 ] && printf ' + PreToolUse guard')$([ "$NO_TELEMETRY" = 1 ] && printf ' + offline/local-LLM privacy')):"
+  _SETTINGS_DESC="human-only attribution"
+  [ "$ENABLE_HOOKS" = 1 ] && _SETTINGS_DESC="${_SETTINGS_DESC} + PreToolUse guard"
+  if [ "$NO_TELEMETRY" = 1 ] && [ "$ALLOW_WEB" = 1 ]; then
+    _SETTINGS_DESC="${_SETTINGS_DESC} + telemetry-only privacy"
+  elif [ "$NO_TELEMETRY" = 1 ]; then
+    _SETTINGS_DESC="${_SETTINGS_DESC} + offline/local-LLM privacy"
+  elif [ "$ALLOW_WEB" = 1 ]; then
+    _SETTINGS_DESC="${_SETTINGS_DESC} + allow-web"
+  fi
+  say "Settings (${_SETTINGS_DESC}):"
   merge_settings_json "$TARGET/settings.json" "$GUARD_CMD" "$BACKUP"
 fi
 
@@ -661,6 +694,7 @@ PY
 
 ## Suite Tool Paths (User Install)
 - Validation gate: \`$TARGET/shared/run-gate.sh [--live tab|pane|auto] [DIR]\`
+- Bounded anti-OOM command runner & host memory check: \`$TARGET/shared/safe-run.sh [check | --mem SIZE --timeout SEC -- <cmd>]\`
 - Live visible runner (Herdr / tmux): \`$TARGET/shared/live-runner.sh run|start|keys|wait-for|snapshot|stop\`
 - Deterministic scaffolder: \`python3 $TARGET/shared/scaffold-project.py --stack <stack> --name <name>\`
 - Stack detector: \`$TARGET/shared/detect-stack.sh [DIR]\`
@@ -793,6 +827,7 @@ FRONTMATTER
 
 ### Suite Commands
 - Full validation gate: \`$CURSOR_CMD_PREFIX/run-gate.sh [--live tab|pane|auto]\`
+- Bounded anti-OOM runner & admission check: \`$CURSOR_CMD_PREFIX/safe-run.sh [--mem 2G --timeout 600 -- <cmd> | check]\`
 - Live visible runner: \`$CURSOR_CMD_PREFIX/live-runner.sh run --name <slug> -- <cmd>\`
 - Stack detection: \`$CURSOR_CMD_PREFIX/detect-stack.sh\`
 - Hygiene check: \`python3 $CURSOR_CMD_PREFIX/check-hygiene.py .\`

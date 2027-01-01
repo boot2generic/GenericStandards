@@ -44,8 +44,12 @@ off for testing.
 7. **Never modify or delete existing tests** to make things pass. A failing existing test
    means your new code broke old behavior — fix your code. Only touch an existing test if
    the orchestrator confirms the user explicitly approved it.
-8. Do a quick self-check (run the relevant tests locally) and update matching docs when
-   applicable before handing off, while the Testing Agent owns full validation.
+8. **Resource & memory safety:** Stream or chunk large files, bound all in-memory caches
+   with finite integer limits (`lru_cache(maxsize=...)`, `PS115`), cap worker pools
+   (`<= min(4, nproc)`), never detach `nohup`/`disown`/`setsid` background jobs, and wrap
+   local self-check runs in `.standards/shared/safe-run.sh --mem auto --timeout 300 -- <cmd>`.
+   Update matching docs when applicable before handing off, while the Testing Agent owns
+   full validation.
 9. **Never run git.**
 
 ## Output format

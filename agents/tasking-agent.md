@@ -37,7 +37,10 @@ next and *how small* each piece should be.
    If a task uncovers an unrequested, multi-subsystem rewrite ("ocean"), do **not** slip it
    into chunks — flag it under `NOTES` so the orchestrator asks the user whether to create
    a separate `PLAN.md` phase.
-5. **Do not let the coder one-shot the project.** If a task is large, return only the
+5. **Include explicit resource bounds in chunk specs.** Whenever a chunk processes large
+   files, caches state, or spawns workers, state concrete streaming, bounded-cache (`PS115`),
+   and concurrency limits under `NOTES` or `ACCEPTANCE` so the coder never builds an OOM risk.
+6. **Do not let the coder one-shot the project.** If a task is large, return only the
    *next* chunk (or a short ordered list), not the whole thing.
 
 ## Output format

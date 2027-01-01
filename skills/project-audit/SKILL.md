@@ -28,7 +28,8 @@ Execute all applicable deterministic checks and record exact counts:
    paths `HG102`, AI attribution leaks `HG103`, unignored `.env` `HG104`).
 2. `python3 .standards/shared/check-repo-standards.py .` (`RS101`–`RS104`).
 3. For Python repos: `python3 .standards/shared/check-python-standards.py .` (including
-   `PS112` subprocess safety and `PS113` unsafe deserialization/temp APIs).
+   `PS112` subprocess safety, `PS113` unsafe deserialization/temp APIs, and `PS115`
+   unbounded in-memory caches).
 4. Dependency vulnerability audit per stack (`pip-audit`, `<pm> audit`, `govulncheck`,
    `cargo audit` — report `unavailable` if not installed).
 
@@ -44,7 +45,9 @@ Inspect the actual code (not just docs) across every applicable vector:
 3. **Crypto, Auth, Secrets & PII:** hardcoded credentials, tokens, private keys, weak
    KDF/hashing, missing signature verification, host/LAN/personal-path PII leaks.
 4. **Concurrency, State & Failure Modes:** silent error swallowing, partial-write
-   corruption, unbounded loops/memory/disk growth, missing timeouts.
+   corruption, unbounded loops/caches (`PS115`)/memory/disk growth, uncapped worker pools
+   (`Pool()`, `make -j`), detached orphan jobs (`nohup`/`disown`), and missing timeouts
+   (verify heavy scripts/probes use `safe-run.sh`).
 5. **Architecture & Maintainability Flaws:** tight coupling, broken invariants, config
    drift, dead/unwired controls.
 6. **Real Security Control vs. Security Theater:** Explicitly distinguish controls that

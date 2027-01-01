@@ -30,16 +30,23 @@ spike while keeping production `src/` clean and making every finding reproducibl
    `findings.md`. In security or vulnerability research, creative assumption-breaking and
    adversarial PoCs against the local target are encouraged — always separate **observed**
    results from **theoretical** hypotheses and never fabricate evidence.
+4. **Resource & harness safety (anti-OOM / anti-orphan):** Never detach unbounded sweeps
+   with `nohup`, `setsid`, or `disown`, never load large corpora wholesale into RAM, and
+   bound every cache (`lru_cache(maxsize=...)`) and worker pool (`<= min(4, nproc)`).
+   Wrap all research scripts, sweeps, benchmarks, and PoCs in
+   `.standards/shared/safe-run.sh --mem 2G --timeout 600 -- <cmd>` (or
+   `live-runner.sh run --mem 2G --timeout 600 --name spike -- <cmd>`).
 
 ## Procedure
 
 1. Define the concrete **Question** being answered and pick a clean kebab-case
    `<topic-slug>` (e.g. `research/async-queue-benchmark/`).
 2. Place throwaway scripts, sample data, and PoCs inside
-   `research/<topic-slug>/artifacts/`.
-3. Execute benchmarks or live probes reproducibly — use
-   `.standards/shared/live-runner.sh run --name spike -- <cmd>` when watching live output or
-   progress in Herdr/tmux helps the user validate the experiment.
+   `research/<topic-slug>/artifacts/`. Stream/chunk large files rather than slurping them.
+3. Execute benchmarks, sweeps, or live probes inside
+   `.standards/shared/safe-run.sh --mem 2G --timeout 600 -- <cmd>` (or
+   `.standards/shared/live-runner.sh run --mem 2G --timeout 600 --name spike -- <cmd>`
+   when watching live output in Herdr/tmux helps validate the experiment).
 4. Write `research/<topic-slug>/findings.md` with **all four required headings**:
    - `## Question` — what we needed to learn and why it matters.
    - `## Method` — exact environment, tool versions, inputs, and commands run.
@@ -49,7 +56,10 @@ spike while keeping production `src/` clean and making every finding reproducibl
      it into `src/` (via `project-plan` / `project-update` with full tests).
 5. Verify structure with `python3 .standards/shared/check-repo-standards.py .` and
    `python3 .standards/shared/check-hygiene.py .` (ensuring no secrets or personal paths
-   leaked into `artifacts/`). Never run mutating git commands.
+   leaked into `artifacts/`). When writing Python helpers in `artifacts/`, scan for
+   unbounded caches (`PS115`) and missing timeouts (`PS112`) via
+   `python3 .standards/shared/check-python-standards.py --include-research .`. Never run
+   mutating git commands.
 
 ## Output contract (mandatory final block)
 
